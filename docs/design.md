@@ -557,6 +557,7 @@ backups/postgres/<YYYY-MM-DD>.dump       数据库备份（pg_dump custom 格式
 - app 设置 `GOMEMLIMIT=200MiB`；图片下载按流处理，不在内存中整体缓存大文件；单文件 HTML 也以流式输出。
 - Postgres 参数（`deploy/compose.yaml`）：`shared_buffers=96MB`、`effective_cache_size=256MB`、`work_mem=4MB`、`maintenance_work_mem=32MB`、`max_connections=30`、`max_wal_size=512MB`；pgx 连接池上限 10。
 - 只有 caddy 对外开放 80/443（含 HTTP/3 的 443/udp）；app 与 Postgres 只在 Compose 内部网络通信。
+- 可选：TCP 443 要与其他服务共用时，前面加一层按 SNI 分流、不解密的 TCP 转发，Caddy 改为只监听本机端口（`CADDY_TLS_PUBLISH`）。客户端 IP 通过 PROXY protocol 传给 Caddy，因为验证码限流要用到它。Caddy 只信任 `PROXY_PROTOCOL_FROM` 中的来源发来的 PROXY 头，默认一个都不信任。转发不记录访客 IP。步骤见 runbook。
 
 ### 13.2 磁盘规划（30 GB）
 

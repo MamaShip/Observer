@@ -17,11 +17,13 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
-      - "443:443"
+      # Behind a TCP proxy that owns port 443 (docs/runbook.md): 127.0.0.1:8443.
+      - "${CADDY_TLS_PUBLISH:-443}:443"
       - "443:443/udp"
     environment:
       SITE_HOST: ${DOMAIN:?set DOMAIN in .env}
       SNAP_HOST: snap.${DOMAIN}
+      PROXY_PROTOCOL_FROM: ${PROXY_PROTOCOL_FROM:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

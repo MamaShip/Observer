@@ -7,7 +7,23 @@
 # errors (e.g. when a client disconnects mid-response). Signed snapshot
 # links are credentials while they last, so their signature goes too, and so
 # do the WeChat callback's parameters (they carry the follower's OpenID).
+#
+# When a TCP proxy in front owns port 443 (docs/runbook.md), it passes the
+# client's address in a PROXY protocol header, which Caddy reads only from
+# the addresses in PROXY_PROTOCOL_FROM. Empty (the default): headers are
+# ignored, so nobody can claim another address. The app rate-limits by
+# that address. HTTP/3 (UDP) does not go through the proxy.
 {
+	servers :443 {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow {$PROXY_PROTOCOL_FROM}
+			}
+			tls
+		}
+	}
+
 	log default {
 		output stderr
 		format filter {

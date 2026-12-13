@@ -11,7 +11,7 @@
 | 服务器 | 香港 VPS（Ubuntu 24.04，913 MB 内存 + 2 GB swap，30 GB 磁盘） |
 | 网站 | `https://ob.portkey.click`，快照域 `https://snap.ob.portkey.click` |
 | 目录 | `/opt/observer`：`compose.yaml`、`Caddyfile`、`.env`（600）、`update.sh` |
-| 容器 | `caddy`（80/443，自动 HTTPS）、`app`（observer）、`postgres`（18） |
+| 容器 | `caddy`（80/443，自动 HTTPS）、`app`（observer）、`postgres`（18）；TCP 443 由 `/opt/edge` 的 nginx 按域名转发（见[与其他服务共用 443 端口](#与其他服务共用-443-端口)） |
 | 数据卷 | `observer_pgdata`（数据库）、`observer_cache`（快照本地缓存）、`observer_caddy_data`（证书） |
 | 对象存储 | Wasabi `observer-backup-001`（新加坡）：快照、图片、`backups/postgres/` 每日数据库备份 |
 | 邮件 | Resend（`noreply@ob.portkey.click`） |
@@ -156,6 +156,72 @@ dc up -d
 5. 公众号二维码是仓库里的 `web/public/wechat-qr.jpg`，编进了程序；换二维码需要提交新图片并发布新版本。
 
 停用：在公众平台停用服务器配置，或清空 `WECHAT_TOKEN` 后 `dc up -d app`（回调返回 404，设置页不再显示公众号卡片，已有绑定保留）。
+
+## 与其他服务共用 443 端口
+
+如果服务器上另有服务也要占用 TCP 443，可以在 Caddy 前面放一层只读取 TLS 握手中域名（SNI）的 TCP 转发：站点和快照两个域名转给 Caddy，其余转给另一个服务。转发不解密，证书仍由 Caddy 申请和续期。80 端口和 HTTP/3（UDP 443）不经过转发，仍由 Caddy 直接处理。
+
+几点要求：
+
+- **转发必须发送 PROXY protocol 头。** 应用按客户端 IP 限制验证码请求的频率；没有这个头，所有访客都显示为 Docker 网关的地址。nginx 不能按后端分别开关 PROXY 头，所以另一个服务也要能接受它。
+- **转发不能记录访客 IP**（隐私说明的承诺）。关闭访问日志；nginx 的 `error` 级日志会带上 `client: <IP>`，所以日志级别设为 `crit`。
+- **转发单独作为一个 Compose 项目运行**（下文为 `/opt/edge`），这样在 `/opt/observer` 里执行 `dc down` 或升级时，不会影响另一个服务。
+
+步骤：
+
+1. 在 `/opt/edge` 下放好 `compose.yaml` 和 `nginx.conf`。把示例中的域名换成自己的，`127.0.0.1:4443` 换成另一个服务实际监听的地址（它只需监听本机地址）。
+   ```yaml
+   name: edge
+   services:
+     nginx:
+       image: nginx:1.30-alpine
+       network_mode: host
+       restart: unless-stopped
+       environment:
+         NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+       volumes:
+         - ./nginx.conf:/etc/nginx/nginx.conf:ro
+       deploy:
+         resources:
+           limits:
+             memory: 32m
+       logging:
+         driver: json-file
+         options:
+           max-size: 10m
+           max-file: "3"
+   ```
+   ```nginx
+   worker_processes 1;
+   error_log stderr crit;   # error-level lines carry "client: <IP>"
+   events { worker_connections 1024; }
+   stream {
+     access_log off;
+     map $ssl_preread_server_name $backend {
+       observer.example.org      caddy;
+       snap.observer.example.org caddy;
+       default                   other;
+     }
+     upstream caddy { server 127.0.0.1:8443; }
+     upstream other { server 127.0.0.1:4443; }
+     server {
+       listen 443;
+       listen [::]:443;
+       ssl_preread on;
+       preread_timeout 5s;
+       proxy_connect_timeout 5s;
+       proxy_protocol on;
+       proxy_pass $backend;
+     }
+   }
+   ```
+2. 在 `/opt/observer/.env` 中启用 `CADDY_TLS_PUBLISH=127.0.0.1:8443` 和 `PROXY_PROTOCOL_FROM=172.16.0.0/12`，说明见 [.env.example](../deploy/.env.example)。宿主机上的转发连接 `127.0.0.1:8443` 时，Caddy 看到的来源是 Compose 网络的网关地址；用 `docker network inspect observer_default` 确认网段落在 `172.16.0.0/12` 内，不在的话按实际网段填写。不设置这两项时，Caddy 直接占用 443，并忽略任何 PROXY 头。
+3. 切换。Caddy 让出公网 443 后立即启动转发，网站会中断十几秒：
+   ```sh
+   dc up -d caddy && docker compose -f /opt/edge/compose.yaml up -d
+   ```
+4. 在另一台机器上验证：`curl -fsS https://observer.example.org/api/v1/healthz` 和快照域名都正常，另一个服务也能正常使用。
+5. 回滚：删掉 `.env` 中的两项，然后执行 `docker compose -f /opt/edge/compose.yaml down && dc up -d caddy`。
 
 ## 密钥轮换
 
