@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,8 +44,19 @@ func fixture(t *testing.T, name string) []byte {
 type fakeWeb struct {
 	mu       sync.Mutex
 	pages    map[string][]byte
+	fails    map[string]int // URL -> how many next fetches fail with a network error
 	assets   int
 	pageGets int
+}
+
+// failNext makes the next n fetches of url fail as if the network were down.
+func (w *fakeWeb) failNext(url string, n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fails == nil {
+		w.fails = map[string]int{}
+	}
+	w.fails[url] = n
 }
 
 func (w *fakeWeb) pageFetches() int {
@@ -65,6 +77,10 @@ func (s fakeSession) FetchPage(_ context.Context, url string, _ wechat.FetchMode
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 	s.w.pageGets++
+	if s.w.fails[url] > 0 {
+		s.w.fails[url]--
+		return nil, errors.New("connection reset: " + url)
+	}
 	body, ok := s.w.pages[url]
 	if !ok {
 		return nil, errors.New("connection refused: " + url)
@@ -593,6 +609,75 @@ func TestCanary(t *testing.T) {
 	bad, err := e.svc.Canary(e.ctx)
 	if err != nil || len(bad) != 1 || bad[0].URL != deletedURL || bad[0].Got != wechat.VerdictError {
 		t.Fatalf("broken canary: %+v, %v", bad, err)
+	}
+}
+
+type alertRecorder struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (a *alertRecorder) Alert(_ context.Context, key, _, _ string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.keys = append(a.keys, key)
+}
+
+// taken returns and clears the canary alerts recorded so far (the breaker
+// may alert too when the canary keeps meeting verification pages).
+func (a *alertRecorder) taken() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, k := range a.keys {
+		if strings.HasPrefix(k, "canary") {
+			out = append(out, k)
+		}
+	}
+	a.keys = nil
+	return out
+}
+
+// A failed request or a verification page says nothing about detection: the
+// canary retries once, then counts the run as inconclusive, and only a day of
+// inconclusive runs raises an alert.
+func TestCanaryTransient(t *testing.T) {
+	e := newEnv(t)
+	alerts := &alertRecorder{}
+	e.svc.alert, e.svc.canaryRetry = alerts, 0
+	deletedURL := "https://mp.weixin.qq.com/s/aIWmD5E2y-Yg7oMltd2i8w"
+	e.svc.cfg.CanaryAliveURL, e.svc.cfg.CanaryDeletedURL = shortURL, deletedURL
+	e.web.set(shortURL, fixture(t, "alive_article.html"))
+	e.web.set(deletedURL, fixture(t, "deleted_by_author.html"))
+
+	// One network error: the retry succeeds.
+	e.web.failNext(shortURL, 1)
+	if bad, err := e.svc.Canary(e.ctx); err != nil || len(bad) != 0 || e.svc.canaryMisses.Load() != 0 {
+		t.Fatalf("retried canary: %v, %v, misses %d", bad, err, e.svc.canaryMisses.Load())
+	}
+	if a := alerts.taken(); len(a) != 0 {
+		t.Fatalf("alerts after a retried error: %v", a)
+	}
+
+	// A verification page on both tries: no canary alert until a day of misses.
+	e.web.set(deletedURL, fixture(t, "blocked_verify.html"))
+	for i := 1; i <= canaryMaxMisses+1; i++ {
+		if bad, err := e.svc.Canary(e.ctx); err != nil || len(bad) != 0 {
+			t.Fatalf("run %d: %v, %v", i, bad, err)
+		}
+		want := 0
+		if i == canaryMaxMisses {
+			want = 1
+		}
+		if a := alerts.taken(); len(a) != want || (want == 1 && a[0] != "canary-inconclusive") {
+			t.Fatalf("run %d: alerts %v", i, a)
+		}
+	}
+
+	// A conclusive run resets the count.
+	e.web.set(deletedURL, fixture(t, "deleted_by_author.html"))
+	if _, err := e.svc.Canary(e.ctx); err != nil || e.svc.canaryMisses.Load() != 0 {
+		t.Fatalf("recovered canary: %v, misses %d", err, e.svc.canaryMisses.Load())
 	}
 }
 

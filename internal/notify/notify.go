@@ -171,7 +171,12 @@ func (n *Notifier) send(ctx context.Context, kind string, userID *uuid.UUID, m m
 		if sent, err = n.budget(ctx, q, kind); err != nil {
 			return err
 		}
-		logID, err = q.InsertEmailLog(ctx, db.InsertEmailLogParams{UserID: userID, Kind: kind, ToEmail: m.To, Subject: m.Subject})
+		p := db.InsertEmailLogParams{UserID: userID, Kind: kind, ToEmail: m.To, Subject: m.Subject}
+		if kind == "alert" {
+			// Only alerts: other emails hold login codes and links.
+			p.Body = &m.Text
+		}
+		logID, err = q.InsertEmailLog(ctx, p)
 		return err
 	})
 	if err != nil {

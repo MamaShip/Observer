@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -72,6 +73,9 @@ type Service struct {
 	limiter    *Limiter
 	breaker    *Breaker
 	now        func() time.Time
+
+	canaryRetry  time.Duration // wait before fetching an inconclusive canary page again
+	canaryMisses atomic.Int32  // canary runs in a row that ended without a conclusion
 }
 
 // New builds the service. Call SetJobs before running any workflow.
@@ -90,6 +94,8 @@ func New(d Deps) *Service {
 		limiter:    NewLimiter(d.Config.MinFetchInterval),
 		breaker:    NewBreaker(3, 10*time.Minute, 30*time.Minute),
 		now:        time.Now,
+
+		canaryRetry: canaryRetryDelay,
 	}
 }
 

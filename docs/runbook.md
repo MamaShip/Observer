@@ -134,11 +134,16 @@ dc up -d
 
 ## 告警处理
 
-告警邮件发到 `ADMIN_EMAILS`，同一类告警 6 小时内只发一次。
+告警邮件发到 `ADMIN_EMAILS`，同一类告警 6 小时内只发一次。告警正文也存在数据库里，容器重建丢了日志后仍可查：
+
+```sh
+dc exec postgres psql -U observer -c "SELECT created_at, subject, body FROM email_log WHERE kind = 'alert' ORDER BY created_at DESC LIMIT 10"
+```
 
 | 告警 | 含义 | 处理 |
 |---|---|---|
-| 金丝雀检测失败 | 已知存活或已删除的文章判定结果不符，微信页面结构可能变了 | 用 `observer probe <链接>` 看微信返回什么；必要时补样本、改检测规则 |
+| 金丝雀检测失败 | 已知存活或已删除的文章判定结果不符，微信页面结构可能变了（验证页和网络错误不会触发这条） | 用 `observer probe <链接>` 看微信返回什么；必要时补样本、改检测规则 |
+| 金丝雀检测连续一天没有结论 | 金丝雀页面连续 4 轮抓取失败或被拦截，删除检测是否有效无法确认 | `dc logs app | grep "canary inconclusive"` 看规则与错误；在服务器上 `observer probe <链接>` 检查网络和拦截情况 |
 | 微信频繁拦截，抓取暂停 | 熔断：短时间内多次被拦截，暂停 30 分钟 | 看日志里 `blocked` 的频率；持续出现时调大 `FETCH_MIN_INTERVAL`，参考[设计文档](design.md) §11.3 |
 | 文章连续检查失败 | 同一篇文章连续 6 次出错 | `observer admin articles` 查看，`observer probe` 复现 |
 | 今日邮件用量达到 80% | 接近 Resend 免费档每天 100 封 | 偶发可忽略；经常出现时升级套餐或换服务商 |

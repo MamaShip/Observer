@@ -34,8 +34,8 @@ WHERE (status = 'sent' AND sent_at >= sqlc.arg(since)::timestamptz)
    OR (status = 'queued' AND created_at >= sqlc.arg(since)::timestamptz);
 
 -- name: InsertEmailLog :one
-INSERT INTO email_log (user_id, kind, to_email, subject, status)
-VALUES (sqlc.narg(user_id), sqlc.arg(kind), sqlc.arg(to_email), sqlc.arg(subject), 'queued')
+INSERT INTO email_log (user_id, kind, to_email, subject, body, status)
+VALUES (sqlc.narg(user_id), sqlc.arg(kind), sqlc.arg(to_email), sqlc.arg(subject), sqlc.narg(body), 'queued')
 RETURNING id;
 
 -- name: FinishEmailLog :exec

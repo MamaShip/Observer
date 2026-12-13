@@ -77,6 +77,7 @@ type EmailLog struct {
 	LastError  *string
 	CreatedAt  time.Time
 	SentAt     *time.Time
+	Body       *string
 }
 
 type Invite struct {

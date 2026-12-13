@@ -306,6 +306,19 @@ func TestAlerts(t *testing.T) {
 	if s := e.mailer.Sent(); len(s) != 1 || s[0].To != "ops@example.com" || s[0].Subject != "[Observer 告警] 金丝雀检测失败" {
 		t.Fatalf("sent = %+v", s)
 	}
+	// The alert text is kept, since the log and the job table do not last.
+	var body string
+	if err := e.pool.QueryRow(e.ctx, "SELECT body FROM email_log WHERE kind = 'alert'").Scan(&body); err != nil || !strings.Contains(body, "详情") {
+		t.Fatalf("alert body = %q, %v", body, err)
+	}
+	// Login codes never land in the table.
+	if err := e.n.SendLogin(e.ctx, "alice@example.com", "123456", nil, 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := e.pool.QueryRow(e.ctx, "SELECT count(*) FROM email_log WHERE kind <> 'alert' AND body IS NOT NULL").Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("%d non-alert emails kept a body, %v", kept, err)
+	}
 }
 
 func TestEightyPercentAlert(t *testing.T) {

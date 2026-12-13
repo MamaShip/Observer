@@ -91,8 +91,8 @@ func (q *Queries) FinishEmailLog(ctx context.Context, arg FinishEmailLogParams) 
 }
 
 const insertEmailLog = `-- name: InsertEmailLog :one
-INSERT INTO email_log (user_id, kind, to_email, subject, status)
-VALUES ($1, $2, $3, $4, 'queued')
+INSERT INTO email_log (user_id, kind, to_email, subject, body, status)
+VALUES ($1, $2, $3, $4, $5, 'queued')
 RETURNING id
 `
 
@@ -101,6 +101,7 @@ type InsertEmailLogParams struct {
 	Kind    string
 	ToEmail string
 	Subject string
+	Body    *string
 }
 
 func (q *Queries) InsertEmailLog(ctx context.Context, arg InsertEmailLogParams) (uuid.UUID, error) {
@@ -109,6 +110,7 @@ func (q *Queries) InsertEmailLog(ctx context.Context, arg InsertEmailLogParams) 
 		arg.Kind,
 		arg.ToEmail,
 		arg.Subject,
+		arg.Body,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
