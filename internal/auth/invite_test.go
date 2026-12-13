@@ -76,9 +76,10 @@ func TestInvite(t *testing.T) {
 		t.Errorf("quota = %+v, %v", quota, err)
 	}
 
-	// A new Beijing month brings a new allowance. The clock starts on
-	// 2026-11-20; December 1st begins at 16:00 UTC on November 30th.
-	clk.t = time.Date(2026, 11, 30, 16, 0, 1, 0, time.UTC)
+	// A new Beijing month brings a new allowance. The database stamps
+	// invitations with its own clock, so the next month is the one after
+	// the real current month, not after the test clock's.
+	clk.t = MonthStart(time.Now()).AddDate(0, 1, 0).Add(time.Second)
 	if _, quota, err := s.Invite(ctx, alice.ID, "dave@example.com", limit); err != nil || quota.Used != 1 {
 		t.Errorf("next month: %+v, %v", quota, err)
 	}
