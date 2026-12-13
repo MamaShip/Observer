@@ -11,7 +11,7 @@
 | 服务器 | 香港 VPS（Ubuntu 24.04，913 MB 内存 + 2 GB swap，30 GB 磁盘） |
 | 网站 | `https://ob.portkey.click`，快照域 `https://snap.ob.portkey.click` |
 | 目录 | `/opt/observer`：`compose.yaml`、`Caddyfile`、`.env`（600）、`update.sh` |
-| 容器 | `caddy`（80/443，自动 HTTPS）、`app`（observer）、`postgres`（18）；TCP 443 由 `/opt/edge` 的 nginx 按域名转发（见[与其他服务共用 443 端口](#与其他服务共用-443-端口)） |
+| 容器 | `caddy`（80/443，自动 HTTPS）、`app`（observer）、`postgres`（18）；TCP 443 由 apt 安装的 nginx（`/etc/nginx/nginx.conf`）按域名转发（见[与其他服务共用 443 端口](#与其他服务共用-443-端口)） |
 | 数据卷 | `observer_pgdata`（数据库）、`observer_cache`（快照本地缓存）、`observer_caddy_data`（证书） |
 | 对象存储 | Wasabi `observer-backup-001`（新加坡）：快照、图片、`backups/postgres/` 每日数据库备份 |
 | 邮件 | Resend（`noreply@ob.portkey.click`） |
