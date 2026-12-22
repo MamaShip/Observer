@@ -52,6 +52,12 @@ export const router = createRouter({
       meta: { title: '邀请链接 · 管理后台', auth: true, admin: true, wide: true },
     },
     {
+      path: '/admin/domains',
+      name: 'admin-domains',
+      component: () => import('./views/admin/AdminDomainsView.vue'),
+      meta: { title: '注册域名 · 管理后台', auth: true, admin: true, wide: true },
+    },
+    {
       path: '/admin/articles',
       name: 'admin-articles',
       component: () => import('./views/admin/AdminArticlesView.vue'),

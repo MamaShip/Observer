@@ -15,6 +15,8 @@ const router = useRouter()
 const invitedBy = ref<AdminUser | null>(null) // show only the accounts this user's invitations created
 // Or only those a public invitation link created (from the links page).
 const inviteLink = ref(typeof route.query.invite_link === 'string' ? route.query.invite_link : '')
+// Or only those of one mailbox domain (from the domains page).
+const domain = ref(typeof route.query.domain === 'string' ? route.query.domain : '')
 const filter = ref('all')
 const appliedSearch = ref('')
 const inviteOpen = ref(false)
@@ -27,7 +29,8 @@ const busy = ref(false)
 
 const { items, loading, error, page, hasNext, go, reset, replace, matchCount } = useAdminPages<AdminUser>(
   cursor => call(api.GET('/api/v1/admin/users', { params: { query: {
-    search: appliedSearch.value || undefined, invited_by: invitedBy.value?.id, invite_link: inviteLink.value || undefined, cursor, limit: 50,
+    search: appliedSearch.value || undefined, invited_by: invitedBy.value?.id, invite_link: inviteLink.value || undefined,
+    domain: domain.value || undefined, cursor, limit: 50,
   } } })),
   u => filter.value === 'all' || u.status === filter.value || (filter.value === 'admin' && u.role === 'admin'),
 )
@@ -70,10 +73,12 @@ function showLink(id: string) {
   void load()
 }
 
-// setLink keeps the link filter in the address, so the links page can link here.
+// setLink keeps the link filter in the address, so the links page can link
+// here, and drops the domain filter, which the domains page sets the same way.
 function setLink(id: string) {
   inviteLink.value = id
-  if ((route.query.invite_link ?? '') !== id) void router.replace({ query: id ? { invite_link: id } : {} })
+  domain.value = ''
+  if ((route.query.invite_link ?? '') !== id || route.query.domain) void router.replace({ query: id ? { invite_link: id } : {} })
 }
 
 const linkFilterNote = computed(() => items.value.find(u => u.invite_link_id === inviteLink.value)?.invite_link_note)
@@ -134,6 +139,7 @@ const isSelf = (u: AdminUser) => u.id === session.user?.id
   <p v-if="error" class="notice notice-danger" role="alert">{{ error }} <button class="btn-link" @click="load">刷新列表</button></p>
   <p v-if="invitedBy" class="notice notice-info">只看 {{ invitedBy.email }} 邀请注册的账户。 <button class="btn-link" @click="showInvitees(null)">显示全部</button></p>
   <p v-else-if="inviteLink" class="notice notice-info">只看通过公开邀请{{ linkFilterNote ? `「${linkFilterNote}」` : '链接' }}注册的账户。 <button class="btn-link" @click="showInvitees(null)">显示全部</button></p>
+  <p v-else-if="domain" class="notice notice-info">只看 {{ domain }} 邮箱的账户。 <button class="btn-link" @click="showInvitees(null)">显示全部</button></p>
   <div class="zg-detail">
     <section>
       <form class="zg-toolbar" role="search" @submit.prevent="load">
