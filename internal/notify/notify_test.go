@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/MamaShip/Observer/internal/auth"
 	"github.com/MamaShip/Observer/internal/mail"
 	"github.com/MamaShip/Observer/internal/store/db"
 	"github.com/MamaShip/Observer/internal/store/storetest"
@@ -123,7 +125,7 @@ func TestDailyLimit(t *testing.T) {
 	e := newEnv(t, 3) // notifications may use 2 of 3, logins all 3
 	u, _ := e.q.CreateUser(e.ctx, "carol@example.com")
 	for i := range 2 {
-		if err := e.n.SendLogin(e.ctx, "carol@example.com", "123456", &u.ID, 15*time.Minute); err != nil {
+		if err := e.n.SendCode(e.ctx, auth.CodeLogin, "carol@example.com", "123456", &u.ID, 15*time.Minute); err != nil {
 			t.Fatalf("login %d: %v", i, err)
 		}
 	}
@@ -135,10 +137,10 @@ func TestDailyLimit(t *testing.T) {
 	if !retry.Time.After(time.Now()) || time.Until(retry.Time) > 25*time.Hour {
 		t.Errorf("retry at %s", retry.Time)
 	}
-	if err := e.n.SendLogin(e.ctx, "carol@example.com", "123456", &u.ID, 15*time.Minute); err != nil {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, "carol@example.com", "123456", &u.ID, 15*time.Minute); err != nil {
 		t.Fatalf("third login (reserved share): %v", err)
 	}
-	if err := e.n.SendLogin(e.ctx, "carol@example.com", "123456", &u.ID, 15*time.Minute); !errors.Is(err, ErrDailyLimit) {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, "carol@example.com", "123456", &u.ID, 15*time.Minute); !errors.Is(err, ErrDailyLimit) {
 		t.Fatalf("fourth login: %v, want ErrDailyLimit", err)
 	}
 }
@@ -151,14 +153,14 @@ func TestJoinCodeBudget(t *testing.T) {
 		t.Fatalf("JoinLimit = %d", e.n.JoinLimit())
 	}
 	for i := range 3 {
-		if err := e.n.SendJoinCode(e.ctx, "new@example.com", "123456", nil, 15*time.Minute); err != nil {
+		if err := e.n.SendCode(e.ctx, auth.CodeJoin, "new@example.com", "123456", nil, 15*time.Minute); err != nil {
 			t.Fatalf("join code %d: %v", i, err)
 		}
 	}
-	if err := e.n.SendJoinCode(e.ctx, "new@example.com", "123456", nil, 15*time.Minute); !errors.Is(err, ErrJoinLimit) {
+	if err := e.n.SendCode(e.ctx, auth.CodeJoin, "new@example.com", "123456", nil, 15*time.Minute); !errors.Is(err, ErrJoinLimit) {
 		t.Fatalf("fourth join code: %v, want ErrJoinLimit", err)
 	}
-	if err := e.n.SendLogin(e.ctx, "member@example.com", "123456", nil, 15*time.Minute); err != nil {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, "member@example.com", "123456", nil, 15*time.Minute); err != nil {
 		t.Fatalf("login after the join budget: %v", err)
 	}
 	var kind string
@@ -168,14 +170,14 @@ func TestJoinCodeBudget(t *testing.T) {
 
 	e = newEnv(t, 10)
 	for i := range 9 {
-		if err := e.n.SendLogin(e.ctx, "member@example.com", "123456", nil, 15*time.Minute); err != nil {
+		if err := e.n.SendCode(e.ctx, auth.CodeLogin, "member@example.com", "123456", nil, 15*time.Minute); err != nil {
 			t.Fatalf("login %d: %v", i, err)
 		}
 	}
-	if err := e.n.SendJoinCode(e.ctx, "new@example.com", "123456", nil, 15*time.Minute); !errors.Is(err, ErrJoinLimit) {
+	if err := e.n.SendCode(e.ctx, auth.CodeJoin, "new@example.com", "123456", nil, 15*time.Minute); !errors.Is(err, ErrJoinLimit) {
 		t.Fatalf("join code past 90%%: %v, want ErrJoinLimit", err)
 	}
-	if err := e.n.SendLogin(e.ctx, "member@example.com", "123456", nil, 15*time.Minute); err != nil {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, "member@example.com", "123456", nil, 15*time.Minute); err != nil {
 		t.Fatalf("login in the reserved share: %v", err)
 	}
 }
@@ -196,7 +198,7 @@ func TestConcurrentBudget(t *testing.T) {
 	errs := make([]error, 8)
 	var wg sync.WaitGroup
 	for i := range errs {
-		wg.Go(func() { errs[i] = e.n.SendJoinCode(e.ctx, "new@example.com", "123456", nil, 15*time.Minute) })
+		wg.Go(func() { errs[i] = e.n.SendCode(e.ctx, auth.CodeJoin, "new@example.com", "123456", nil, 15*time.Minute) })
 	}
 	wg.Wait()
 	ok := 0
@@ -211,23 +213,25 @@ func TestConcurrentBudget(t *testing.T) {
 	if ok != 3 || len(e.mailer.Sent()) != 3 {
 		t.Errorf("%d join codes sent (%d delivered), want 3", ok, len(e.mailer.Sent()))
 	}
-	if err := e.n.CheckLoginBudget(e.ctx, true); !errors.Is(err, ErrJoinLimit) {
+	if err := e.n.CheckCodeBudget(e.ctx, auth.CodeJoin); !errors.Is(err, ErrJoinLimit) {
 		t.Errorf("check join budget: %v, want ErrJoinLimit", err)
 	}
-	if err := e.n.CheckLoginBudget(e.ctx, false); err != nil {
+	if err := e.n.CheckCodeBudget(e.ctx, auth.CodeLogin); err != nil {
 		t.Errorf("check login budget: %v", err)
 	}
 
 	// The whole day: logins may use the rest, and a failed message does not
 	// count.
 	e.mailer.FailWith(errors.New("temporary SMTP failure"))
-	if err := e.n.SendLogin(e.ctx, "member@example.com", "123456", nil, 15*time.Minute); err == nil {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, "member@example.com", "123456", nil, 15*time.Minute); err == nil {
 		t.Fatal("missing SMTP failure")
 	}
 	e.mailer.FailWith(nil)
 	errs = make([]error, 10)
 	for i := range errs {
-		wg.Go(func() { errs[i] = e.n.SendLogin(e.ctx, "member@example.com", "123456", nil, 15*time.Minute) })
+		wg.Go(func() {
+			errs[i] = e.n.SendCode(e.ctx, auth.CodeLogin, "member@example.com", "123456", nil, 15*time.Minute)
+		})
 	}
 	wg.Wait()
 	ok = 0
@@ -242,11 +246,87 @@ func TestConcurrentBudget(t *testing.T) {
 	if ok != 7 {
 		t.Errorf("%d logins sent, want the 7 left of 10", ok)
 	}
-	if err := e.n.CheckLoginBudget(e.ctx, false); !errors.Is(err, ErrDailyLimit) {
+	if err := e.n.CheckCodeBudget(e.ctx, auth.CodeLogin); !errors.Is(err, ErrDailyLimit) {
 		t.Errorf("check login budget: %v, want ErrDailyLimit", err)
 	}
-	if err := e.n.CheckLoginBudget(e.ctx, true); !errors.Is(err, ErrJoinLimit) {
+	if err := e.n.CheckCodeBudget(e.ctx, auth.CodeJoin); !errors.Is(err, ErrJoinLimit) {
 		t.Errorf("check join budget: %v, want ErrJoinLimit", err)
+	}
+}
+
+// Codes that open accounts have their own share too; using it up alerts the
+// operators once and leaves logins, invitation links and notifications alone.
+func TestSignupCodeBudget(t *testing.T) {
+	e := newEnv(t, 20) // 6 for new accounts, 6 for links, 4 for invitations
+	e.n.mailer = slowMailer{e.mailer}
+	// One account came of the codes; the invited one does not count.
+	if _, err := e.pool.Exec(e.ctx, `WITH u AS (INSERT INTO users (email, last_login_at) VALUES ('a@example.com', now()), ('b@example.com', now()),
+		('c@example.com', NULL) RETURNING id, email) INSERT INTO invites (email, invitee_id) SELECT email, id FROM u WHERE email = 'b@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	errs := make([]error, 12)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { errs[i] = e.n.SendCode(e.ctx, auth.CodeSignup, "new@example.com", "123456", nil, time.Minute) })
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		} else if !errors.Is(err, auth.ErrSignupLimit) {
+			t.Error(err)
+		}
+	}
+	if ok != 6 || e.emailLog(t)["signup/sent"] != 6 {
+		t.Errorf("%d signup codes sent, log %v; want 6", ok, e.emailLog(t))
+	}
+	if err := e.n.CheckCodeBudget(e.ctx, auth.CodeSignup); !errors.Is(err, auth.ErrSignupLimit) {
+		t.Errorf("check: %v, want ErrSignupLimit", err)
+	}
+	alerts := 0
+	for _, j := range e.jobs.jobs {
+		if a, ok := j.(AlertArgs); ok && a.Key == "signup-limit" {
+			alerts++
+			if !strings.Contains(a.Body, "6 封") || !strings.Contains(a.Body, "1 个新账号") {
+				t.Errorf("alert body = %s", a.Body)
+			}
+		}
+	}
+	if alerts != 1 {
+		t.Errorf("%d alerts, want 1", alerts)
+	}
+
+	for _, kind := range []auth.CodeKind{auth.CodeLogin, auth.CodeJoin} {
+		if err := e.n.SendCode(e.ctx, kind, "member@example.com", "123456", nil, time.Minute); err != nil {
+			t.Errorf("%s code after the signup budget: %v", kind, err)
+		}
+	}
+	u, _ := e.q.CreateUser(e.ctx, "carol@example.com")
+	e.endedWatch(t, u.ID, "文章", "deleted")
+	if err := e.n.SendDigest(e.ctx, u.ID); err != nil {
+		t.Errorf("notification after the signup budget: %v", err)
+	}
+	// Invitations stop at their share and wait for the next day.
+	for i := range 4 {
+		if err := e.n.SendInvite(e.ctx, fmt.Sprintf("guest%d@example.com", i), "token", 24*time.Hour); err != nil {
+			t.Fatalf("invitation %d: %v", i, err)
+		}
+	}
+	var retry *RetryAt
+	if err := e.n.SendInvite(e.ctx, "guest9@example.com", "token", 24*time.Hour); !errors.As(err, &retry) || !retry.Time.After(startOfDay(time.Now()).Add(24*time.Hour)) {
+		t.Errorf("invitation over its share: %v, want RetryAt tomorrow", err)
+	}
+
+	// New accounts also stop at 90% of the whole day.
+	e = newEnv(t, 10)
+	for range 9 {
+		if err := e.n.SendCode(e.ctx, auth.CodeLogin, "member@example.com", "123456", nil, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.n.SendCode(e.ctx, auth.CodeSignup, "new@example.com", "123456", nil, time.Minute); !errors.Is(err, auth.ErrSignupLimit) {
+		t.Errorf("signup code past 90%%: %v, want ErrSignupLimit", err)
 	}
 }
 
@@ -312,7 +392,7 @@ func TestAlerts(t *testing.T) {
 		t.Fatalf("alert body = %q, %v", body, err)
 	}
 	// Login codes never land in the table.
-	if err := e.n.SendLogin(e.ctx, "alice@example.com", "123456", nil, 10*time.Minute); err != nil {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, "alice@example.com", "123456", nil, 10*time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	var kept int
@@ -324,7 +404,7 @@ func TestAlerts(t *testing.T) {
 func TestEightyPercentAlert(t *testing.T) {
 	e := newEnv(t, 10)
 	for range 8 {
-		if err := e.n.SendLogin(e.ctx, "x@example.com", "123456", nil, time.Minute); err != nil {
+		if err := e.n.SendCode(e.ctx, auth.CodeLogin, "x@example.com", "123456", nil, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -350,7 +430,7 @@ func TestMonthlyLimit(t *testing.T) {
 	now := time.Date(2026, 11, 20, 4, 0, 0, 0, time.UTC)
 	e.n.now = func() time.Time { return now }
 	// Login codes do not count toward the limit.
-	if err := e.n.SendLogin(e.ctx, u.Email, "123456", &u.ID, time.Minute); err != nil {
+	if err := e.n.SendCode(e.ctx, auth.CodeLogin, u.Email, "123456", &u.ID, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 

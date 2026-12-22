@@ -56,6 +56,9 @@ type Querier interface {
 	CountEmailsSince(ctx context.Context, since time.Time) (int64, error)
 	// CountInvitesSince also counts revoked invitations that had queued an email.
 	CountInvitesSince(ctx context.Context, arg CountInvitesSinceParams) (int32, error)
+	// CountOpenSignups counts the accounts people opened by themselves since a
+	// time: without any invitation, and logged in.
+	CountOpenSignups(ctx context.Context, since time.Time) (int32, error)
 	CountOpenWatches(ctx context.Context, userID uuid.UUID) (int64, error)
 	// CountUserNotificationsSince counts the notification emails (not login
 	// codes) sent to a user since a time.

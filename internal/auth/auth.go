@@ -62,15 +62,26 @@ var (
 	ErrNoSession    = errors.New("not logged in")
 )
 
+// CodeKind says which daily budget a login code is sent from (docs/design.md §5.6).
+type CodeKind string
+
+// Kinds of login code.
+const (
+	CodeLogin  CodeKind = "login"  // to an address with an account
+	CodeJoin   CodeKind = "join"   // through a public invitation link, account or not
+	CodeSignup CodeKind = "signup" // to an address without an account, in open mode
+)
+
+// ErrSignupLimit is the MailSender's answer when today's budget for
+// CodeSignup is used up; other email still goes out.
+var ErrSignupLimit = errors.New("daily email budget for new accounts reached")
+
 // MailSender delivers credentials to their intended mailbox.
 type MailSender interface {
-	SendLogin(ctx context.Context, to, code string, userID *uuid.UUID, valid time.Duration) error
-	// SendJoinCode sends a code requested through a public invitation
-	// link, from that use's own daily budget.
-	SendJoinCode(ctx context.Context, to, code string, userID *uuid.UUID, valid time.Duration) error
-	// CheckLoginBudget returns the error SendLogin (or SendJoinCode, for
-	// join) would return now for today's budget being used up, or nil.
-	CheckLoginBudget(ctx context.Context, join bool) error
+	SendCode(ctx context.Context, kind CodeKind, to, code string, userID *uuid.UUID, valid time.Duration) error
+	// CheckCodeBudget returns the error SendCode would return now for
+	// today's budget being used up, or nil.
+	CheckCodeBudget(ctx context.Context, kind CodeKind) error
 	SendInvite(ctx context.Context, to, token string, valid time.Duration) error
 }
 
@@ -258,21 +269,20 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 
 	// Codes through a link use its own budget, account or not, so running
 	// out of that budget says nothing about the address.
-	join := inviteLink != nil
+	kind := CodeLogin
+	if inviteLink != nil {
+		kind = CodeJoin
+	}
 	if skip != "" {
 		// Answer as if an email were sent, including when none could be.
-		if err := s.sender.CheckLoginBudget(ctx, join); err != nil {
+		if err := s.sender.CheckCodeBudget(ctx, kind); err != nil {
 			s.giveBack(ctx, log, mailbox, day, inviteLink, nil)
 			return CodeQuota{}, err
 		}
 		log.Info("login code not sent: " + skip)
 		return quota, nil
 	}
-	send := s.sender.SendLogin
-	if join {
-		send = s.sender.SendJoinCode
-	}
-	if err := send(ctx, email, code, userID, CodeTTL); err != nil {
+	if err := s.sender.SendCode(ctx, kind, email, code, userID, CodeTTL); err != nil {
 		// Not the user's fault: give the attempt back.
 		s.giveBack(ctx, log, mailbox, day, inviteLink, &codeID)
 		return CodeQuota{}, err

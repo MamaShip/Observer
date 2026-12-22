@@ -117,6 +117,41 @@ func TestMigrateOldInviteLinkCap(t *testing.T) {
 	}
 }
 
+// Rolling back past 00016 keeps the day's signup codes in the sending count.
+func TestMigrateSignupEmailDown(t *testing.T) {
+	ctx := context.Background()
+	pool, err := store.Open(ctx, storetest.EmptyDB(t), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	p, closeDB, err := store.Migrations(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.UpTo(ctx, 16); err != nil {
+		t.Fatal(err)
+	}
+	const insert = `INSERT INTO email_log (kind, to_email, subject, status, sent_at) VALUES ('signup', 'a@example.com', 'x', 'sent', now())`
+	if _, err := pool.Exec(ctx, insert); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 15); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	var kind string
+	if err := pool.QueryRow(ctx, `SELECT kind FROM email_log`).Scan(&kind); err != nil || kind != "login" {
+		t.Errorf("after rolling back: kind %q, %v; want login", kind, err)
+	}
+	if _, err := pool.Exec(ctx, insert); err == nil {
+		t.Error("the old schema accepts signup")
+	}
+	if _, err := p.UpTo(ctx, 16); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
+
 func TestSchemaDefaultsAndStats(t *testing.T) {
 	ctx := context.Background()
 	pool, _ := storetest.NewPool(t)

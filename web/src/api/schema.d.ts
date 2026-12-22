@@ -791,7 +791,7 @@ export interface components {
             join_emails: number;
             /**
              * Format: int64
-             * @description Login codes, including those sent through invitation links
+             * @description Login codes, including those for signing up
              */
             login_emails: number;
             /** Format: int64 */
@@ -814,6 +814,11 @@ export interface components {
              * @description WeChat pages fetched (compressed size on the wire); images not included
              */
             page_bytes: number;
+            /**
+             * Format: int64
+             * @description Login codes sent to addresses without an account in open registration
+             */
+            signup_emails: number;
         };
         AdminUser: {
             /** Format: date-time */

@@ -28,10 +28,20 @@ SELECT pg_advisory_xact_lock(hashtextextended('email-budget', 0));
 -- and being sent (queued, sent_at not yet set). Failed messages give their
 -- place back.
 -- name: CountEmailBudget :one
-SELECT count(*)::bigint AS total, count(*) FILTER (WHERE kind = 'join')::bigint AS joins
+SELECT count(*)::bigint AS total,
+       count(*) FILTER (WHERE kind = 'join')::bigint AS joins,
+       count(*) FILTER (WHERE kind = 'signup')::bigint AS signups,
+       count(*) FILTER (WHERE kind = 'invite')::bigint AS invites
 FROM email_log
 WHERE (status = 'sent' AND sent_at >= sqlc.arg(since)::timestamptz)
    OR (status = 'queued' AND created_at >= sqlc.arg(since)::timestamptz);
+
+-- CountOpenSignups counts the accounts people opened by themselves since a
+-- time: without any invitation, and logged in.
+-- name: CountOpenSignups :one
+SELECT count(*)::int FROM users u
+WHERE u.created_at >= sqlc.arg(since)::timestamptz AND u.last_login_at IS NOT NULL AND u.invite_link_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.invitee_id = u.id);
 
 -- name: InsertEmailLog :one
 INSERT INTO email_log (user_id, kind, to_email, subject, body, status)

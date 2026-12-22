@@ -13,15 +13,20 @@ import (
 )
 
 const countEmailBudget = `-- name: CountEmailBudget :one
-SELECT count(*)::bigint AS total, count(*) FILTER (WHERE kind = 'join')::bigint AS joins
+SELECT count(*)::bigint AS total,
+       count(*) FILTER (WHERE kind = 'join')::bigint AS joins,
+       count(*) FILTER (WHERE kind = 'signup')::bigint AS signups,
+       count(*) FILTER (WHERE kind = 'invite')::bigint AS invites
 FROM email_log
 WHERE (status = 'sent' AND sent_at >= $1::timestamptz)
    OR (status = 'queued' AND created_at >= $1::timestamptz)
 `
 
 type CountEmailBudgetRow struct {
-	Total int64
-	Joins int64
+	Total   int64
+	Joins   int64
+	Signups int64
+	Invites int64
 }
 
 // CountEmailBudget counts the day's email against the sending limit: sent,
@@ -30,7 +35,12 @@ type CountEmailBudgetRow struct {
 func (q *Queries) CountEmailBudget(ctx context.Context, since time.Time) (CountEmailBudgetRow, error) {
 	row := q.db.QueryRow(ctx, countEmailBudget, since)
 	var i CountEmailBudgetRow
-	err := row.Scan(&i.Total, &i.Joins)
+	err := row.Scan(
+		&i.Total,
+		&i.Joins,
+		&i.Signups,
+		&i.Invites,
+	)
 	return i, err
 }
 
@@ -41,6 +51,21 @@ SELECT count(*)::bigint FROM email_log WHERE status = 'sent' AND sent_at >= $1::
 func (q *Queries) CountEmailsSince(ctx context.Context, since time.Time) (int64, error) {
 	row := q.db.QueryRow(ctx, countEmailsSince, since)
 	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countOpenSignups = `-- name: CountOpenSignups :one
+SELECT count(*)::int FROM users u
+WHERE u.created_at >= $1::timestamptz AND u.last_login_at IS NOT NULL AND u.invite_link_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.invitee_id = u.id)
+`
+
+// CountOpenSignups counts the accounts people opened by themselves since a
+// time: without any invitation, and logged in.
+func (q *Queries) CountOpenSignups(ctx context.Context, since time.Time) (int32, error) {
+	row := q.db.QueryRow(ctx, countOpenSignups, since)
+	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
 }

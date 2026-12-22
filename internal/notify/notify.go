@@ -65,6 +65,10 @@ var ErrDailyLimit = errors.New("daily email limit reached")
 // public invitation links is used up; other email still goes out.
 var ErrJoinLimit = errors.New("daily email budget for invitation links reached")
 
+// errInviteLimit means today's budget for invitations is used up; SendInvite
+// turns it into RetryAt.
+var errInviteLimit = errors.New("daily email budget for invitations reached")
+
 // RetryAt asks the job runner to try again at a given time without using up
 // an attempt (the daily limit resets then).
 type RetryAt struct{ Time time.Time }
@@ -119,40 +123,60 @@ func (n *Notifier) limitFor(kind string) int {
 	return n.cfg.DailyLimit * 9 / 10
 }
 
-// JoinShare is the part of the daily limit that login codes requested
-// through public invitation links may use, whatever the addresses: a link
-// shared in a busy group must leave the rest to logins and notifications.
-const JoinShare = 0.3
+// Parts of the daily limit that some kinds of email may use at most, so that
+// none of them can keep logins and notifications from going out: login codes
+// through public invitation links (one may be shared in a busy group), login
+// codes that open an account (anyone can ask for them, for any address), and
+// invitations (new accounts can send them).
+const (
+	JoinShare   = 0.3
+	SignupShare = 0.3
+	InviteShare = 0.2
+)
 
 // JoinLimit is how many codes invitation links may send per UTC day.
 func (n *Notifier) JoinLimit() int { return int(float64(n.cfg.DailyLimit) * JoinShare) }
 
-// budget returns how many messages count against today's limit, and
-// ErrJoinLimit or ErrDailyLimit when one more of kind would go over it.
-func (n *Notifier) budget(ctx context.Context, q *db.Queries, kind string) (int, error) {
+// SignupLimit is how many codes may open accounts per UTC day.
+func (n *Notifier) SignupLimit() int { return max(int(float64(n.cfg.DailyLimit)*SignupShare), 1) }
+
+// InviteLimit is how many invitations may be emailed per UTC day.
+func (n *Notifier) InviteLimit() int { return max(int(float64(n.cfg.DailyLimit)*InviteShare), 1) }
+
+// budget returns the messages that count against today's limits, and
+// ErrJoinLimit, auth.ErrSignupLimit, errInviteLimit or ErrDailyLimit when one
+// more of kind would go over them.
+func (n *Notifier) budget(ctx context.Context, q *db.Queries, kind string) (db.CountEmailBudgetRow, error) {
 	c, err := q.CountEmailBudget(ctx, startOfDay(n.now()))
 	if err != nil {
-		return 0, err
+		return c, err
 	}
-	sent := int(c.Total)
-	if kind == "join" && (int(c.Joins) >= n.JoinLimit() || sent >= n.limitFor(kind)) {
-		return sent, ErrJoinLimit
+	full := int(c.Total) >= n.limitFor(kind)
+	switch kind {
+	case string(auth.CodeJoin):
+		if full || int(c.Joins) >= n.JoinLimit() {
+			return c, ErrJoinLimit
+		}
+	case string(auth.CodeSignup):
+		if full || int(c.Signups) >= n.SignupLimit() {
+			return c, auth.ErrSignupLimit
+		}
+	case "invite":
+		if full || int(c.Invites) >= n.InviteLimit() {
+			return c, errInviteLimit
+		}
 	}
-	if sent >= n.limitFor(kind) {
-		return sent, ErrDailyLimit
+	if full {
+		return c, ErrDailyLimit
 	}
-	return sent, nil
+	return c, nil
 }
 
-// CheckLoginBudget returns the error SendLogin, or SendJoinCode when join
-// is set, would return now because today's budget is used up, or nil. It
-// claims nothing; requests that send no email use it to answer the same.
-func (n *Notifier) CheckLoginBudget(ctx context.Context, join bool) error {
-	kind := "login"
-	if join {
-		kind = "join"
-	}
-	_, err := n.budget(ctx, n.q, kind)
+// CheckCodeBudget returns the error SendCode would return now because
+// today's budget is used up, or nil. It claims nothing; requests that send
+// no email use it to answer the same.
+func (n *Notifier) CheckCodeBudget(ctx context.Context, kind auth.CodeKind) error {
+	_, err := n.budget(ctx, n.q, string(kind))
 	return err
 }
 
@@ -160,7 +184,7 @@ func (n *Notifier) CheckLoginBudget(ctx context.Context, join bool) error {
 // today's budget is claimed first, under a lock, so concurrent messages
 // cannot go over the limit; a failed message gives it back.
 func (n *Notifier) send(ctx context.Context, kind string, userID *uuid.UUID, m mail.Message) error {
-	var sent int
+	var today db.CountEmailBudgetRow
 	var logID uuid.UUID
 	err := pgx.BeginFunc(ctx, n.pool, func(tx pgx.Tx) error {
 		q := n.q.WithTx(tx)
@@ -168,7 +192,7 @@ func (n *Notifier) send(ctx context.Context, kind string, userID *uuid.UUID, m m
 			return err
 		}
 		var err error
-		if sent, err = n.budget(ctx, q, kind); err != nil {
+		if today, err = n.budget(ctx, q, kind); err != nil {
 			return err
 		}
 		p := db.InsertEmailLogParams{UserID: userID, Kind: kind, ToEmail: m.To, Subject: m.Subject}
@@ -197,7 +221,10 @@ func (n *Notifier) send(ctx context.Context, kind string, userID *uuid.UUID, m m
 	if errors.Is(sendErr, mail.ErrQuota) {
 		return fmt.Errorf("%w: %w", ErrDailyLimit, sendErr)
 	}
-	if sendErr == nil && kind != "alert" && sent+1 == n.cfg.DailyLimit*8/10 {
+	if sendErr == nil && kind == string(auth.CodeSignup) && int(today.Signups)+1 == n.SignupLimit() {
+		n.alertSignups(ctx)
+	}
+	if sent := int(today.Total); sendErr == nil && kind != "alert" && sent+1 == n.cfg.DailyLimit*8/10 {
 		// This message reached 80% of the daily limit.
 		n.Alert(ctx, "email-80", "今日邮件用量达到 80%",
 			fmt.Sprintf("今天已发送 %d 封，额度 %d。经常出现时请考虑更换邮件服务商或升级套餐。", sent+1, n.cfg.DailyLimit))
@@ -205,32 +232,37 @@ func (n *Notifier) send(ctx context.Context, kind string, userID *uuid.UUID, m m
 	return sendErr
 }
 
-// SendLogin emails a login code right away. It is not queued: the code would
-// otherwise sit in the job table in plain text.
-func (n *Notifier) SendLogin(ctx context.Context, to, code string, userID *uuid.UUID, valid time.Duration) error {
+// alertSignups tells the operators that today's budget for new accounts is
+// used up, with what shows whether people or a script used it.
+func (n *Notifier) alertSignups(ctx context.Context) {
+	done, err := n.q.CountOpenSignups(ctx, startOfDay(n.now()))
+	if err != nil {
+		n.log.Error("could not count new accounts", "err", err)
+		return
+	}
+	n.Alert(ctx, "signup-limit", "今日公开注册名额已用完",
+		fmt.Sprintf("北京时间今天 8 点以来，公开注册已发出 %d 封验证码，用完了当天的份额，目前有 %d 个新账号完成注册。"+
+			"新用户要等到下一个早上 8 点才能再获取验证码，已有账号登录、邀请和删除通知不受影响。\n\n"+
+			"如果完成注册的比例很低，可能有人在滥用注册：请到 Resend 后台查看退信率，必要时把 REGISTRATION_MODE 改回 invite。",
+			n.SignupLimit(), done))
+}
+
+// SendCode emails a login code right away, from the daily budget of its
+// kind: beyond it, a CodeJoin is ErrJoinLimit and a CodeSignup
+// auth.ErrSignupLimit. It is not queued: the code would otherwise sit in the
+// job table in plain text.
+func (n *Notifier) SendCode(ctx context.Context, kind auth.CodeKind, to, code string, userID *uuid.UUID, valid time.Duration) error {
 	m, err := mail.Render("login", to, mail.LoginData{
 		Code: code, ValidMinutes: int(valid.Minutes()), ServiceName: n.cfg.ServiceName, ServiceURL: n.cfg.BaseURL,
 	})
 	if err != nil {
 		return err
 	}
-	return n.send(ctx, "login", userID, m)
+	return n.send(ctx, string(kind), userID, m)
 }
 
-// SendJoinCode is SendLogin for a code requested through a public
-// invitation link. It has its own daily budget (JoinLimit) and returns
-// ErrJoinLimit beyond it, whether or not the address has an account.
-func (n *Notifier) SendJoinCode(ctx context.Context, to, code string, userID *uuid.UUID, valid time.Duration) error {
-	m, err := mail.Render("login", to, mail.LoginData{
-		Code: code, ValidMinutes: int(valid.Minutes()), ServiceName: n.cfg.ServiceName, ServiceURL: n.cfg.BaseURL,
-	})
-	if err != nil {
-		return err
-	}
-	return n.send(ctx, "join", userID, m)
-}
-
-// SendInvite shares the provider budget with notifications. Even when
+// SendInvite waits for the next day when today's budget for invitations
+// (InviteLimit) or for all email is used up. Even when
 // invitations are revoked and recreated, each address gets at most one an hour.
 func (n *Notifier) SendInvite(ctx context.Context, to, token string, valid time.Duration) error {
 	last, err := n.q.LastInviteMail(ctx, to)
@@ -248,7 +280,7 @@ func (n *Notifier) SendInvite(ctx context.Context, to, token string, valid time.
 		return err
 	}
 	err = n.send(ctx, "invite", nil, m)
-	if errors.Is(err, ErrDailyLimit) {
+	if errors.Is(err, ErrDailyLimit) || errors.Is(err, errInviteLimit) {
 		return &RetryAt{Time: startOfDay(n.now()).Add(24*time.Hour + 5*time.Minute)}
 	}
 	return err

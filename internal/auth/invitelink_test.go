@@ -325,7 +325,7 @@ func TestInviteLinkMailBudget(t *testing.T) {
 		if _, err := s.RequestCode(ctx, email, token, noIP); err != nil {
 			t.Fatal(err)
 		}
-		if c := sender.codes[len(sender.codes)-1]; c.to != email || !c.join {
+		if c := sender.codes[len(sender.codes)-1]; c.to != email || c.kind != CodeJoin {
 			t.Errorf("%s: sent %+v, want a code from the invitation budget", email, c)
 		}
 	}

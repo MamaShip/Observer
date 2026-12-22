@@ -18,7 +18,7 @@ import (
 
 type sentCode struct {
 	to, code string
-	join     bool // through an invitation link
+	kind     CodeKind
 }
 
 type fakeSender struct {
@@ -28,13 +28,14 @@ type fakeSender struct {
 	fail        error
 	budgetFail  error // today's email budget is used up
 	joinFail    error // only the budget for codes through invitation links
+	signupFail  error // only the budget for codes that open accounts
 }
 
-func (f *fakeSender) SendLogin(_ context.Context, to, code string, _ *uuid.UUID, valid time.Duration) error {
+func (f *fakeSender) SendCode(_ context.Context, kind CodeKind, to, code string, _ *uuid.UUID, valid time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.budgetFail != nil {
-		return f.budgetFail
+	if err := f.budget(kind); err != nil {
+		return err
 	}
 	if f.fail != nil {
 		return f.fail
@@ -42,36 +43,24 @@ func (f *fakeSender) SendLogin(_ context.Context, to, code string, _ *uuid.UUID,
 	if valid != CodeTTL {
 		panic("unexpected validity")
 	}
-	f.codes = append(f.codes, sentCode{to: to, code: code})
+	f.codes = append(f.codes, sentCode{to: to, code: code, kind: kind})
 	return nil
 }
 
-func (f *fakeSender) SendJoinCode(_ context.Context, to, code string, _ *uuid.UUID, valid time.Duration) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.joinFail != nil {
+func (f *fakeSender) budget(kind CodeKind) error {
+	switch {
+	case kind == CodeJoin && f.joinFail != nil:
 		return f.joinFail
-	}
-	if f.budgetFail != nil {
-		return f.budgetFail
-	}
-	if f.fail != nil {
-		return f.fail
-	}
-	if valid != CodeTTL {
-		panic("unexpected validity")
-	}
-	f.codes = append(f.codes, sentCode{to: to, code: code, join: true})
-	return nil
-}
-
-func (f *fakeSender) CheckLoginBudget(_ context.Context, join bool) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if join && f.joinFail != nil {
-		return f.joinFail
+	case kind == CodeSignup && f.signupFail != nil:
+		return f.signupFail
 	}
 	return f.budgetFail
+}
+
+func (f *fakeSender) CheckCodeBudget(_ context.Context, kind CodeKind) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.budget(kind)
 }
 
 func (f *fakeSender) SendInvite(_ context.Context, _, token string, valid time.Duration) error {

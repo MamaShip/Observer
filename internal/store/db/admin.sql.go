@@ -478,8 +478,9 @@ func (q *Queries) AdminTotals(ctx context.Context) (AdminTotalsRow, error) {
 const adminUsage = `-- name: AdminUsage :one
 SELECT
   (SELECT count(*) FROM email_log WHERE status = 'sent' AND sent_at >= $1::timestamptz)::int AS emails,
-  (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind IN ('login', 'join') AND sent_at >= $1::timestamptz)::int AS login_emails,
+  (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind IN ('login', 'join', 'signup') AND sent_at >= $1::timestamptz)::int AS login_emails,
   (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind = 'join' AND sent_at >= $1::timestamptz)::int AS join_emails,
+  (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind = 'signup' AND sent_at >= $1::timestamptz)::int AS signup_emails,
   (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind = 'invite' AND sent_at >= $1::timestamptz)::int AS invite_emails,
   (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind IN ('deleted', 'expired') AND sent_at >= $1::timestamptz)::int AS notification_emails,
   (SELECT count(*) FROM email_log WHERE status = 'sent' AND kind = 'alert' AND sent_at >= $1::timestamptz)::int AS alert_emails,
@@ -500,6 +501,7 @@ type AdminUsageRow struct {
 	Emails             int32
 	LoginEmails        int32
 	JoinEmails         int32
+	SignupEmails       int32
 	InviteEmails       int32
 	NotificationEmails int32
 	AlertEmails        int32
@@ -523,6 +525,7 @@ func (q *Queries) AdminUsage(ctx context.Context, since time.Time) (AdminUsageRo
 		&i.Emails,
 		&i.LoginEmails,
 		&i.JoinEmails,
+		&i.SignupEmails,
 		&i.InviteEmails,
 		&i.NotificationEmails,
 		&i.AlertEmails,
