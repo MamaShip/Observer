@@ -2,7 +2,7 @@
 import { api, call, messageOf, type Invitations, type Me } from '@/api/client'
 import WechatQR from '@/components/WechatQR.vue'
 import ZgIcon from '@/components/ZgIcon.vue'
-import { formatDate, formatShort } from '@/lib/format'
+import { formatDate, formatDateTime, formatShort } from '@/lib/format'
 import { serviceName, session, setUser } from '@/session'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -194,7 +194,8 @@ async function deleteAccount() {
       <p class="muted small">
         填写朋友的邮箱，我们会发送邀请邮件。对方点击邮件中的链接即可注册并登录。
       </p>
-      <form class="zg-field invite-form" @submit.prevent="invite">
+      <p v-if="invites.invite_from" class="notice notice-info">新账号注册满 7 天后可以邀请朋友，你从 {{ formatDateTime(invites.invite_from) }} 起可以邀请。</p>
+      <form v-else class="zg-field invite-form" @submit.prevent="invite">
         <label for="invite-email" class="zg-field__label">朋友的邮箱</label>
         <div class="zg-field__row">
           <div class="zg-shard zg-input zg-input--text"><input id="invite-email" v-model="inviteEmail" type="email" placeholder="name@example.com" autocomplete="off" required></div>
@@ -203,7 +204,8 @@ async function deleteAccount() {
         <span class="zg-field__hint">
           <template v-if="invitesLeft !== null">本月还可以邀请 {{ invitesLeft }} 人，每月 1 日恢复。</template>
           <template v-else>本月已邀请 {{ invites.used_this_month }} 人。</template>
-          对方登录前可以撤回。已发出邀请邮件的，撤回后名额不退还。</span>
+          对方登录前可以撤回。已发出邀请邮件的，撤回后名额不退还。
+          <template v-if="session.user?.role !== 'admin'">只能邀请常见的个人邮箱，企业、学校等邮箱请<RouterLink to="/privacy#contact">联系管理员</RouterLink>邀请。</template></span>
       </form>
       <p v-if="inviteError" class="notice notice-danger" role="alert">{{ inviteError }}</p>
       <p v-if="invited" class="notice notice-ok" role="status">已邀请 <strong>{{ invited }}</strong>。首次注册的朋友可以从邮件中接受邀请。</p>

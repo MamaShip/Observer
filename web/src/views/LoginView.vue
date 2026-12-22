@@ -14,7 +14,12 @@ interface Saved {
   sentAt: number
   resendAt: number
   remaining: number | null
+  signup?: Signup
+  message?: string
 }
+// Open registration: whether an address without an account gets a code. It
+// says nothing about whether this one has an account.
+type Signup = 'open' | 'domain' | 'paused'
 const route = useRoute()
 const router = useRouter()
 
@@ -35,6 +40,7 @@ const sending = ref(false)
 const verifying = ref(false)
 const error = ref('')
 const info = ref('')
+const signup = ref<Signup>()
 const remaining = ref<number | null>(null)
 const resendAt = ref(0)
 const now = ref(Date.now())
@@ -47,6 +53,9 @@ const wait = computed(() => Math.max(0, Math.ceil((resendAt.value - now.value) /
 const fromWechat = computed(() => typeof route.query.next === 'string' && route.query.next.startsWith('/wx/'))
 const siteName = computed(() => session.site?.service_name || '折光观察者')
 const accountName = computed(() => session.site?.wechat?.name || siteName.value)
+const openMode = computed(() => session.site?.registration_mode === 'open')
+// Only an address that already has an account gets the code.
+const membersOnly = computed(() => signup.value === 'domain' || signup.value === 'paused')
 const emailLooksValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim()))
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -69,7 +78,8 @@ async function start() {
     resendAt.value = saved.resendAt
     remaining.value = saved.remaining
     step.value = 'code'
-    info.value = '如果该邮箱可以登录，几分钟内会收到验证码。'
+    signup.value = saved.signup
+    info.value = saved.message || '如果该邮箱可以登录，几分钟内会收到验证码。'
   }
 }
 
@@ -84,6 +94,7 @@ watch(
     code.value = ''
     error.value = ''
     info.value = ''
+    signup.value = undefined
     remaining.value = null
     resendAt.value = 0
     linkExpires.value = ''
@@ -107,10 +118,6 @@ async function checkLink(stale: () => boolean): Promise<boolean> {
     inviteToken = storage.load<string>(linkKey) ?? ''
   }
   if (stale()) return false
-  if (session.site && session.site.registration_mode !== 'invite') {
-    await router.replace('/login')
-    return false
-  }
   if (!inviteToken) {
     linkGone()
     return false
@@ -123,9 +130,7 @@ async function checkLink(stale: () => boolean): Promise<boolean> {
     return true
   } catch (e) {
     if (stale()) return false
-    if (e instanceof ApiError && e.status === 409) {
-      await router.replace('/login')
-    } else if (e instanceof ApiError && e.status === 410) {
+    if (e instanceof ApiError && e.status === 410) {
       linkGone()
     } else {
       linkState.value = 'open'
@@ -152,6 +157,8 @@ function persist() {
     sentAt: Date.now(),
     resendAt: resendAt.value,
     remaining: remaining.value,
+    signup: signup.value,
+    message: info.value || undefined,
   } satisfies Saved)
 }
 
@@ -175,6 +182,7 @@ async function requestCode() {
     now.value = Date.now()
     resendAt.value = now.value + r.resend_after * 1000
     info.value = r.message
+    signup.value = r.signup
     persist()
     await toCodeStep()
   } catch (e) {
@@ -233,6 +241,7 @@ function changeEmail() {
   step.value = 'email'
   error.value = ''
   info.value = ''
+  signup.value = undefined
   code.value = ''
   remaining.value = null
 }
@@ -241,11 +250,11 @@ function changeEmail() {
 <template>
   <div class="login-layout">
   <section class="zg-auth">
-    <h1 class="zg-auth__title">{{ joining ? '接受邀请' : '邮箱登录' }}</h1>
+    <h1 class="zg-auth__title">{{ joining ? '接受邀请' : openMode ? '登录或注册' : '邮箱登录' }}</h1>
     <p v-if="linkState === 'checking'" class="muted" role="status"><span class="spinner" aria-hidden="true" /> 正在检查邀请链接…</p>
     <template v-else-if="linkState === 'gone'">
-      <p class="notice notice-danger" role="alert">邀请已失效：这个邀请链接已过期或名额已满。已有账号可以直接用邮箱登录。</p>
-      <div class="zg-actions"><RouterLink to="/login" class="zg-shard zg-btn">邮箱登录</RouterLink></div>
+      <p class="notice notice-danger" role="alert">邀请已失效：这个邀请链接已过期或名额已满。{{ openMode ? '现在开放注册，可以直接用邮箱注册或登录。' : '已有账号可以直接用邮箱登录。' }}</p>
+      <div class="zg-actions"><RouterLink to="/login" class="zg-shard zg-btn">{{ openMode ? '直接注册 / 登录' : '邮箱登录' }}</RouterLink></div>
     </template>
     <template v-else-if="joining && session.user">
       <p class="notice notice-info">当前已登录 {{ session.user.email }}。如需为其他邮箱注册，请先在「设置」中退出登录，再重新打开邀请链接。</p>
@@ -258,7 +267,7 @@ function changeEmail() {
 
     <form v-if="step === 'email'" class="zg-stack" novalidate @submit.prevent="requestCode">
       <p v-if="joining" class="zg-auth__lede">你收到了一个公开邀请。输入邮箱获取 6 位数字验证码，即可注册；已有账号也可以在这里直接登录。<template v-if="linkExpires">邀请有效期至 {{ formatDateTime(linkExpires) }}。</template></p>
-      <p v-else class="zg-auth__lede">输入邮箱，我们会发送一个 6 位数字验证码。<template v-if="session.site?.registration_mode !== 'invite'">第一次使用会自动创建账号。</template></p>
+      <p v-else class="zg-auth__lede">输入邮箱，我们会发送一个 6 位数字验证码。<template v-if="openMode">第一次使用会自动创建账号，请用常见的个人邮箱；企业、学校等邮箱可能需要管理员邀请。</template></p>
 
       <label class="zg-field">
         <span class="zg-field__label">邮箱</span>
@@ -276,7 +285,8 @@ function changeEmail() {
     </form>
 
     <form v-else class="zg-stack" novalidate @submit.prevent="verify">
-      <p v-if="info" class="notice notice-ok">{{ info }}</p>
+      <p v-if="info" class="notice" :class="membersOnly ? 'notice-info' : 'notice-ok'" role="status">{{ info }}
+        <RouterLink v-if="signup === 'domain'" to="/privacy#contact">联系方式</RouterLink></p>
       <label class="zg-field">
         <span class="zg-field__label">验证码</span>
         <span class="zg-code" :class="{ 'is-invalid': error }">
@@ -297,12 +307,13 @@ function changeEmail() {
         ></span>
       </label>
       <p class="muted small">
-        发送到 <strong>{{ email.trim() }}</strong>，{{ ttlMinutes }} 分钟内有效。没收到的话，看看垃圾邮件箱。
+        <template v-if="membersOnly">如果 <strong>{{ email.trim() }}</strong> 已有账号，验证码会发到这个邮箱，{{ ttlMinutes }} 分钟内有效。</template>
+        <template v-else>发送到 <strong>{{ email.trim() }}</strong>，{{ ttlMinutes }} 分钟内有效。没收到的话，看看垃圾邮件箱。</template>
       </p>
       <p v-if="error" class="notice notice-danger" role="alert">{{ error }}</p>
       <button class="zg-shard zg-btn zg-btn--block" type="submit" :disabled="verifying || code.length !== 6">
         <span v-if="verifying" class="spinner" aria-hidden="true" />
-        {{ joining ? '注册 / 登录' : '登录' }}
+        {{ joining ? '注册 / 登录' : openMode ? '登录 / 注册' : '登录' }}
       </button>
       <div class="row between small">
         <button type="button" class="btn-link" @click="changeEmail">换一个邮箱</button>
@@ -313,7 +324,7 @@ function changeEmail() {
       </div>
       <p v-if="remaining !== null && remaining > 0" class="muted small">今天这个邮箱还可以获取 {{ remaining }} 次验证码。</p>
     </form>
-    <p class="zg-auth__fine">{{ joining ? '注册' : '登录' }}即表示你同意<RouterLink to="/terms">服务条款</RouterLink>和<RouterLink to="/privacy">隐私说明</RouterLink>。</p>
+    <p class="zg-auth__fine">{{ joining ? '注册' : openMode ? '登录或注册' : '登录' }}即表示你同意<RouterLink to="/terms">服务条款</RouterLink>和<RouterLink to="/privacy">隐私说明</RouterLink>。</p>
     </template>
   </section>
   <aside class="next-steps zg-stack" aria-label="登录后的使用步骤">

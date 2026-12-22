@@ -21,7 +21,7 @@ const confirming = ref<string | null>(null) // the link whose revocation awaits 
 const busy = ref(false)
 const shown = ref<string | null>(null) // a link to copy by hand, when the clipboard is unavailable
 
-const inviteMode = computed(() => session.site?.registration_mode === 'invite')
+const openMode = computed(() => session.site?.registration_mode === 'open')
 const durations = [1, 3, 7, 14, 30]
 const statuses: Record<InviteLink['status'], { text: string; tone: string }> = {
   active: { text: '有效', tone: 'watching' },
@@ -109,9 +109,9 @@ function selectAll(e: Event) {
 <template>
   <header class="zg-pagehead"><div><h1 class="zg-pagehead__title">邀请链接</h1>
     <div class="zg-pagehead__meta">任何人都可以通过有效的链接注册，直到过期或名额用完</div></div>
-    <button v-if="inviteMode" type="button" class="zg-shard zg-btn" :aria-expanded="formOpen" @click="formOpen = !formOpen"><ZgIcon name="user-plus" />新建链接</button>
+    <button type="button" class="zg-shard zg-btn" :aria-expanded="formOpen" @click="formOpen = !formOpen"><ZgIcon name="user-plus" />新建链接</button>
   </header>
-  <p v-if="session.site && !inviteMode" class="notice notice-info">现在开放注册，任何人都可以直接登录，不需要邀请链接。</p>
+  <p v-if="openMode" class="notice notice-info">现在开放注册。邀请链接不限制邮箱域名，验证码也单独计算额度，公开注册名额用完时仍可使用。</p>
   <form v-if="formOpen" class="zg-shard zg-panel link-form" @submit.prevent="create">
     <label class="zg-field"><span class="zg-field__label">名额</span>
       <span class="zg-shard zg-input"><input v-model.number="maxUses" type="number" min="1" max="100" step="1" required></span>

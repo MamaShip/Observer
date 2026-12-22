@@ -81,3 +81,9 @@ export function accountSource(u: AccountOrigin): string {
   if (u.invited_by) return u.invited_by
   return u.invited ? '已注销的账户' : '—'
 }
+
+/** codeSources says how many login codes did not go to existing accounts. */
+export function codeSources(u: { signup_emails: number; join_emails: number }): string {
+  const parts = [u.signup_emails && `公开注册 ${u.signup_emails}`, u.join_emails && `邀请链接 ${u.join_emails}`].filter(Boolean)
+  return parts.length ? `（${parts.join('，')}）` : ''
+}

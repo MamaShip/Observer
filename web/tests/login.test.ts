@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Router } from 'vue-router'
 
 // A fake API. openapi-fetch takes globalThis.fetch when the client is
@@ -23,10 +23,12 @@ vi.stubGlobal('fetch', async (input: RequestInfo, init?: RequestInit) => {
 
 let router: Router
 let LoginView: (typeof import('@/views/LoginView.vue'))['default']
+let session: (typeof import('@/session'))['session']
 
 beforeAll(async () => {
   router = (await import('@/router')).router
   LoginView = (await import('@/views/LoginView.vue')).default
+  session = (await import('@/session')).session
 })
 
 const user = { id: 'u1', email: 'a@example.com', role: 'user', created_at: '2026-11-20T00:00:00Z' }
@@ -127,5 +129,52 @@ describe('LoginView', () => {
     expect(w.text()).toContain('请输入正确的邮箱地址')
     expect(requests.some((r) => r.path === '/api/v1/auth/code')).toBe(false)
     w.unmount()
+  })
+
+  describe('in open registration', () => {
+    beforeEach(() => {
+      baseRoutes()
+      session.site = { ...site, registration_mode: 'open' } as never
+    })
+    afterEach(() => { session.site = null })
+
+    const domain = '这个邮箱域名暂不支持直接注册，可以换用 qq.com 邮箱，或联系管理员邀请。已有账号会照常收到验证码。'
+    const paused = '今天的新注册名额已满，请明天再来。已有账号会照常收到验证码。'
+
+    async function ask(signup: string, message: string) {
+      routes['POST /api/v1/auth/code'] = () => ({ status: 202, body: { message, remaining: 1, resend_after: 60, signup } })
+      const w = await mountAt('/login')
+      expect(w.find('h1').text()).toBe('登录或注册')
+      expect(w.text()).toContain('第一次使用会自动创建账号')
+      await w.find('input[name=email]').setValue('a@corp.example')
+      await w.find('form').trigger('submit')
+      await flushPromises()
+      return w
+    }
+
+    it.each([['domain', domain], ['paused', paused]])('says when only accounts get a code (%s), also after a reload', async (signup, message) => {
+      let w = await ask(signup, message)
+      for (let i = 0; i < 2; i++) {
+        expect(w.find('.notice-info').text()).toContain(message)
+        expect(w.find('.notice-ok').exists()).toBe(false)
+        expect(w.text()).toContain('如果 a@corp.example 已有账号')
+        expect(w.find('a[href="/privacy#contact"]').exists()).toBe(signup === 'domain')
+        expect(w.find('input[name=code]').exists()).toBe(true) // members go on
+        w.unmount()
+        w = await mountAt('/login')
+      }
+      // Another address starts afresh.
+      await w.findAll('button').find((b) => b.text() === '换一个邮箱')!.trigger('click')
+      expect(w.text()).not.toContain(message)
+      w.unmount()
+    })
+
+    it('signs up a new address like a login', async () => {
+      const w = await ask('open', '如果该邮箱可以登录，几分钟内会收到验证码，10 分钟内有效。')
+      expect(w.find('.notice-ok').exists()).toBe(true)
+      expect(w.find('.notice-info').exists()).toBe(false)
+      expect(w.find('button[type=submit]').text()).toBe('登录 / 注册')
+      w.unmount()
+    })
   })
 })

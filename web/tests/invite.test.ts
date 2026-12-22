@@ -105,7 +105,21 @@ describe('inviting from the settings page', () => {
     expect(w.find('[role=alert]').text()).toContain('名额已用完')
   })
 
-  it('is hidden when nobody needs inviting', async () => {
+  it('waits until a new account may invite', async () => {
+    routes['GET /api/v1/invites'] = () => ({ status: 200, body: invitations({ used_this_month: 0, invite_from: '2026-11-27T08:30:00+08:00' }) })
+    const w = await mountSettings()
+    expect(w.text()).toContain('邀请朋友')
+    expect(w.text()).toContain('注册满 7 天')
+    expect(w.text()).toContain('2026-11-27')
+    expect(w.find('.invite-form').exists()).toBe(false)
+  })
+
+  it('points to the admins for other mailboxes', async () => {
+    const w = await mountSettings()
+    expect(w.find('.invite-form a[href="/privacy#contact"]').text()).toBe('联系管理员')
+  })
+
+  it('is hidden when only admins invite', async () => {
     routes['GET /api/v1/invites'] = () => ({ status: 200, body: invitations({ can_invite: false, monthly_limit: 0 }) })
     const w = await mountSettings()
     expect(w.text()).not.toContain('邀请朋友')

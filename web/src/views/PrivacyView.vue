@@ -55,6 +55,7 @@ import { serviceName, session } from '@/session'
         <p>
           对隐私有任何疑问，请在
           <a href="https://github.com/MamaShip/Observer/issues" target="_blank" rel="noopener noreferrer">GitHub</a> 上提出。
+          想用企业、学校等邮箱注册，也可以在那里联系管理员邀请。页面是公开的，请不要写出完整的邮箱地址。
         </p>
       </article>
     </div>

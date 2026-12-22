@@ -92,6 +92,19 @@ describe('/join', () => {
     expect(sessionStorage.getItem('join-link')).toBeNull()
   })
 
+  it('works in open registration, and offers signing up when it no longer does', async () => {
+    session.site = { ...site, registration_mode: 'open' } as never
+    let w = await mountAt(`/join#t=${token}`)
+    expect(router.currentRoute.value.path).toBe('/join')
+    expect(w.find('h1').text()).toBe('接受邀请')
+    expect(w.find('input[name=email]').exists()).toBe(true)
+    w.unmount()
+    w = await mountAt('/join#t=nope')
+    expect(w.text()).toContain('现在开放注册')
+    expect(w.find('a[href="/login"]').text()).toBe('直接注册 / 登录')
+    session.site = site as never
+  })
+
   it('says when the link no longer works', async () => {
     const w = await mountAt('/join#t=nope')
     expect(w.text()).toContain('邀请已失效')
@@ -216,6 +229,15 @@ describe('AdminInviteLinksView', () => {
     await flushPromises()
     return w
   }
+
+  it('also creates links in open registration', async () => {
+    routes['GET /api/v1/admin/invite-links'] = () => ({ status: 200, body: { items: [] } })
+    session.site = { ...site, registration_mode: 'open' } as never
+    const w = mount(AdminInviteLinksView, { global: { plugins: [router] }, attachTo: document.body })
+    await flushPromises()
+    expect(w.text()).toContain('邀请链接不限制邮箱域名')
+    expect(w.find('button[aria-expanded]').text()).toContain('新建链接')
+  })
 
   it('lists, creates and revokes links', async () => {
     let items = [link]

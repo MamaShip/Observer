@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import BarChart from '@/components/admin/BarChart.vue'
-import { accountSource, articleStatusText, articleStatusTone, captureStateText, issueDetail, issueLabel, issueTone, shortDay } from '@/lib/admin'
+import { accountSource, articleStatusText, articleStatusTone, captureStateText, codeSources, issueDetail, issueLabel, issueTone, shortDay } from '@/lib/admin'
 import { formatBytes, formatPercent } from '@/lib/format'
 
 describe('format', () => {
@@ -23,6 +23,11 @@ describe('format', () => {
 })
 
 describe('admin wording', () => {
+  it('splits login codes by source', () => {
+    expect(codeSources({ signup_emails: 0, join_emails: 0 })).toBe('')
+    expect(codeSources({ signup_emails: 3, join_emails: 0 })).toBe('（公开注册 3）')
+    expect(codeSources({ signup_emails: 3, join_emails: 2 })).toBe('（公开注册 3，邀请链接 2）')
+  })
   it('names statuses and issues', () => {
     expect(articleStatusText('dormant')).toBe('已结束')
     expect(articleStatusTone('invalid')).toBe('unreachable')
