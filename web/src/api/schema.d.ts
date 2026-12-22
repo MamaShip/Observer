@@ -90,7 +90,7 @@ export interface paths {
         put?: never;
         /**
          * Open a public invitation link
-         * @description Anyone with the link can sign up during valid_hours, until max_uses accounts were created. 409 when registration is open.
+         * @description Anyone with the link can sign up during valid_hours, until max_uses accounts were created, with an address of any domain.
          */
         post: operations["admin-create-invite-link"];
         delete?: never;
@@ -219,7 +219,7 @@ export interface paths {
         put?: never;
         /**
          * Check a public invitation link
-         * @description 410 when the link has expired, has no places left or was revoked (one answer for all). 409 when registration is open and no link is needed.
+         * @description 410 when the link has expired, has no places left or was revoked (one answer for all). Links work whether or not registration is open.
          */
         post: operations["check-invite-link"];
         delete?: never;
@@ -317,7 +317,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an email address
-         * @description Queues a one-time email link for first-time registration. Every invitation counts toward the monthly allowance, except repeating one of your own.
+         * @description Queues a one-time email link for first-time registration. Every invitation counts toward the monthly allowance, except repeating one of your own. Accounts under a week old cannot invite (403), and only admins can invite addresses whose domain may not sign up by itself (422).
          */
         post: operations["create-invite"];
         delete?: never;
@@ -923,7 +923,7 @@ export interface components {
         CodeInputBody: {
             /** @description Where to send the login code */
             email: string;
-            /** @description A public invitation link's token: lets an address without an account receive a code (invite mode) */
+            /** @description A public invitation link's token: lets any address without an account receive a code */
             invite_token?: string;
         };
         CodeOutputBody: {
@@ -938,6 +938,11 @@ export interface components {
              * @description Seconds before another code can be requested; 0 when none are left today
              */
             resend_after: number;
+            /**
+             * @description In open registration without an invitation link: whether an address without an account gets a code. domain: not this mailbox domain; paused: no more new accounts today. Says nothing about whether this address has one
+             * @enum {string}
+             */
+            signup?: "open" | "domain" | "paused";
         };
         Cookie: {
             Domain: string;
@@ -1042,8 +1047,13 @@ export interface components {
             status: "pending" | "accepted";
         };
         Invitations: {
-            /** @description False when registration is open or invitations are only for admins */
+            /** @description False when invitations are only for admins */
             can_invite: boolean;
+            /**
+             * Format: date-time
+             * @description Present while the account is too new to invite: when it may start
+             */
+            invite_from?: string;
             /** @description Newest first, at most 100 */
             items: components["schemas"]["Invitation"][];
             /**
@@ -1172,7 +1182,7 @@ export interface components {
              */
             monthly_emails: number;
             /**
-             * @description invite: only addresses an admin invited receive login codes
+             * @description open: anyone with a supported mailbox can sign up; invite: only invited addresses receive login codes. Invitations work in both
              * @enum {string}
              */
             registration_mode: "open" | "invite";

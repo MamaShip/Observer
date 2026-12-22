@@ -27,6 +27,14 @@ func (s *Service) domainAllowed(email string) bool {
 	return s.cfg.SignupDomains == nil || slices.Contains(s.cfg.SignupDomains, emailDomain(email))
 }
 
+// SignupDomainExamples are a few domains to suggest to someone whose own may
+// not sign up, and whether there are more.
+func (s *Service) SignupDomainExamples() (domains []string, more bool) {
+	const n = 5
+	d := s.cfg.SignupDomains
+	return d[:min(n, len(d))], len(d) > n
+}
+
 // mailboxKey names the mailbox behind a normalized address, so that aliases
 // share one daily code limit: the part after a + is dropped, and so are the
 // dots Gmail ignores. Accounts and emails keep the address as typed.

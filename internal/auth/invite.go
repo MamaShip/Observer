@@ -17,6 +17,18 @@ import (
 // InviteLinkTTL starts when the worker prepares the email.
 const InviteLinkTTL = 7 * 24 * time.Hour
 
+// InviteMinAge is how old an account must be to invite others, so that new
+// accounts cannot be opened just to send invitations. Admins are exempt.
+const InviteMinAge = 7 * 24 * time.Hour
+
+// InviteFrom is when a user may start inviting.
+func InviteFrom(u db.User) time.Time {
+	if u.Role == "admin" {
+		return u.CreatedAt
+	}
+	return u.CreatedAt.Add(InviteMinAge)
+}
+
 // InviteMailArgs contains only a database ID. The worker generates the
 // credential just before sending it, keeping it out of the job history.
 type InviteMailArgs struct {
@@ -41,6 +53,8 @@ var (
 	ErrInviteLink    = errors.New("invitation link is no longer valid")
 	ErrInviteSelf    = errors.New("that is the inviter's own address")
 	ErrNoInvitesLeft = errors.New("no invitations left this month")
+	ErrInviteTooNew  = errors.New("the inviter's account is too new")
+	ErrInviteDomain  = errors.New("only an admin can invite addresses of this domain")
 )
 
 // Errors from RevokeInvite.
@@ -72,7 +86,8 @@ type Invitation struct {
 // limit invitations per Beijing month (0: no limit). Every invitation counts,
 // whether or not the address already had an account, and the result is the
 // same either way; only repeating one of the user's own invitations is free.
-// An existing account is never changed.
+// An existing account is never changed. Only admins may invite from the first
+// day (InviteMinAge), or addresses whose domain may not sign up by itself.
 func (s *Service) Invite(ctx context.Context, inviterID uuid.UUID, email string, limit int) (Invitation, InviteQuota, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
@@ -101,6 +116,14 @@ func (s *Service) Invite(ctx context.Context, inviterID uuid.UUID, email string,
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if inviter.Role != "admin" {
+			if s.now().Before(InviteFrom(inviter)) {
+				return ErrInviteTooNew
+			}
+			if !s.domainAllowed(email) {
+				return ErrInviteDomain
+			}
 		}
 		if limit > 0 && quota.Used >= limit {
 			return ErrNoInvitesLeft

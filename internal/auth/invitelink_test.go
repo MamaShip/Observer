@@ -100,11 +100,6 @@ func TestCreateInviteLink(t *testing.T) {
 	if !l.ExpiresAt.Equal(clk.now().Add(LinkMaxValid)) || l.Used != 0 || LinkStatus(l, clk.now()) != LinkActive {
 		t.Errorf("link = %+v", l)
 	}
-
-	open, _, _, _ := newService(t, ModeOpen)
-	if _, err := open.CreateInviteLink(ctx, nil, 1, time.Hour, ""); !errors.Is(err, ErrRegistrationOpen) {
-		t.Errorf("open mode: %v", err)
-	}
 }
 
 func TestInviteLinkSignUp(t *testing.T) {
@@ -392,16 +387,83 @@ func TestInviteLinkLastPlace(t *testing.T) {
 	}
 }
 
-func TestInviteLinkOpenMode(t *testing.T) {
+// Links and emailed invitations made in invite mode go on working after
+// registration opens, for any domain, and still record where accounts came
+// from.
+func TestInvitationsOutliveInviteMode(t *testing.T) {
 	ctx := context.Background()
-	s, sender, _, _ := newService(t, ModeOpen)
-	if _, err := s.CheckInviteLink(ctx, "anything"); !errors.Is(err, ErrRegistrationOpen) {
+	s, sender, q, _ := newService(t, ModeInvite)
+	admin, err := q.CreateUser(ctx, "ops@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.SetUserRole(ctx, db.SetUserRoleParams{Email: "ops@example.com", Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	l, token := newLink(t, s, 1)
+	inv, _, err := s.Invite(ctx, admin.ID, "guest@corp.example", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeliverInvite(ctx, inv.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	s.cfg.Mode, s.cfg.SignupDomains = ModeOpen, []string{"qq.com"}
+	if _, err := s.CheckInviteLink(ctx, token); err != nil {
 		t.Errorf("check: %v", err)
 	}
-	// The token is ignored: anyone signs up as usual.
-	sess, err := signUp(t, s, sender, "free@example.com", "anything")
+	// The link has its own budget, so new accounts being paused is no matter.
+	sender.signupFail = ErrSignupLimit
+	sess, err := signUp(t, s, sender, "reader@school.example", token)
+	if err != nil || sess.User.InviteLinkID == nil || *sess.User.InviteLinkID != l.ID {
+		t.Fatalf("sign-up through the link = %+v, %v", sess.User, err)
+	}
+	if c := sender.codes[len(sender.codes)-1]; c.kind != CodeJoin {
+		t.Errorf("code sent as %q", c.kind)
+	}
+	if got, _ := q.GetInviteLink(ctx, l.ID); got.Used != 1 {
+		t.Errorf("used = %d", got.Used)
+	}
+	if sess, err = s.AcceptInvite(ctx, sender.inviteToken, ""); err != nil || sess.User.Email != "guest@corp.example" {
+		t.Errorf("emailed invitation = %+v, %v", sess.User, err)
+	}
+	// Now full, and a made-up one: the same answer as in invite mode.
+	for _, tok := range []string{token, "anything"} {
+		if _, err := s.RequestCode(ctx, "late@qq.com", tok, noIP); !errors.Is(err, ErrInviteLink) {
+			t.Errorf("closed link: %v", err)
+		}
+	}
+	// New links can be made too.
+	newLink(t, s, 3)
+}
+
+// A code sent through a link that closes before it is used still opens an
+// account in open mode, if the domain may sign up by itself.
+func TestInviteLinkClosedBeforeVerify(t *testing.T) {
+	ctx := context.Background()
+	s, sender, q, _ := newService(t, ModeOpen)
+	s.cfg.SignupDomains = []string{"qq.com"}
+	l, token := newLink(t, s, 5)
+	codes := map[string]string{}
+	for _, email := range []string{"a@qq.com", "a@corp.example"} {
+		if _, err := s.RequestCode(ctx, email, token, noIP); err != nil {
+			t.Fatal(err)
+		}
+		_, codes[email] = sender.last(t)
+	}
+	if err := s.RevokeInviteLink(ctx, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Verify(ctx, "a@corp.example", codes["a@corp.example"], token, ""); !errors.Is(err, ErrInviteLink) {
+		t.Errorf("other domain: %v, want ErrInviteLink", err)
+	}
+	sess, err := s.Verify(ctx, "a@qq.com", codes["a@qq.com"], token, "")
 	if err != nil || sess.User.InviteLinkID != nil {
-		t.Errorf("open sign-up = %+v, %v", sess.User, err)
+		t.Errorf("listed domain = %+v, %v", sess.User, err)
+	}
+	if got, _ := q.GetInviteLink(ctx, l.ID); got.Used != 0 {
+		t.Errorf("used = %d", got.Used)
 	}
 }
 

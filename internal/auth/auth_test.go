@@ -101,6 +101,10 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newService(t *testing.T, mode string) (*Service, *fakeSender, *db.Queries, *clock) {
 	pool, _ := storetest.NewPool(t)
+	// Accounts are old enough to invite others unless a test says otherwise.
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE users ALTER COLUMN created_at SET DEFAULT '2026-01-01'`); err != nil {
+		t.Fatal(err)
+	}
 	sender := &fakeSender{}
 	s := New(pool, sender, Config{Mode: mode}, storetest.Logger())
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
@@ -148,7 +152,7 @@ func TestOpenModeLoginFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if quota != (CodeQuota{Remaining: 1, ResendIn: ResendAfter}) {
+	if quota != (CodeQuota{Remaining: 1, ResendIn: ResendAfter, Signup: SignupOpen}) {
 		t.Errorf("quota = %+v", quota)
 	}
 	to, code := sender.last(t)
@@ -307,7 +311,7 @@ func TestDailyLimit(t *testing.T) {
 	}
 	clk.advance(40 * time.Second)
 	q, err = s.RequestCode(ctx, "a@example.com", "", ip)
-	if err != nil || q != (CodeQuota{}) {
+	if err != nil || q != (CodeQuota{Signup: SignupOpen}) {
 		t.Fatalf("second code: %+v, %v", q, err)
 	}
 	clk.advance(time.Hour)

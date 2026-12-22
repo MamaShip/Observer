@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -27,7 +28,7 @@ type handlers struct{ d Deps }
 type codeInput struct {
 	Body struct {
 		Email       string `json:"email" maxLength:"254" doc:"Where to send the login code"`
-		InviteToken string `json:"invite_token,omitempty" maxLength:"64" doc:"A public invitation link's token: lets an address without an account receive a code (invite mode)"`
+		InviteToken string `json:"invite_token,omitempty" maxLength:"64" doc:"A public invitation link's token: lets any address without an account receive a code"`
 	}
 }
 
@@ -37,6 +38,7 @@ type codeOutput struct {
 		Message     string `json:"message"`
 		Remaining   int    `json:"remaining" doc:"Codes this email can still request today (Beijing time)"`
 		ResendAfter int    `json:"resend_after" doc:"Seconds before another code can be requested; 0 when none are left today"`
+		Signup      string `json:"signup,omitempty" enum:"open,domain,paused" doc:"In open registration without an invitation link: whether an address without an account gets a code. domain: not this mailbox domain; paused: no more new accounts today. Says nothing about whether this address has one"`
 	}
 }
 
@@ -87,6 +89,32 @@ func sessionCookie(value string, maxAge time.Duration) *http.Cookie {
 	return c
 }
 
+// codeMessage is what the login page says after a request. It must not depend
+// on whether the address has an account.
+func (h *handlers) codeMessage(signup auth.SignupState) string {
+	switch signup {
+	case auth.SignupDomain:
+		examples, more := h.d.Auth.SignupDomainExamples()
+		list := strings.Join(examples, "、")
+		if more {
+			list += " 等"
+		}
+		return "这个邮箱域名暂不支持直接注册，可以换用 " + list + "邮箱，或联系管理员邀请。已有账号会照常收到验证码。"
+	case auth.SignupPaused:
+		return "今天的新注册名额已满，请明天再来。已有账号会照常收到验证码。"
+	}
+	return fmt.Sprintf("如果该邮箱可以登录，几分钟内会收到验证码，%d 分钟内有效。", int(auth.CodeTTL.Minutes()))
+}
+
+// loginPageHint says who can go on without an invitation link that cannot
+// send codes.
+func (h *handlers) loginPageHint() string {
+	if h.d.Site.RegistrationMode == auth.ModeOpen {
+		return "也可以在登录页直接注册或登录。"
+	}
+	return "已有账号可以在登录页正常登录。"
+}
+
 func (h *handlers) registerAuth(g huma.API) {
 	huma.Register(g, huma.Operation{
 		OperationID: "request-login-code", Method: http.MethodPost, Path: "/auth/code",
@@ -107,18 +135,19 @@ func (h *handlers) registerAuth(g huma.API) {
 		case errors.Is(err, auth.ErrTryTomorrow):
 			return nil, huma.Error429TooManyRequests(fmt.Sprintf("这个邮箱今天已获取过 %d 次验证码，请明天再试。", auth.CodesPerDay))
 		case errors.Is(err, auth.ErrInviteLink):
-			return nil, inviteLinkGone()
+			return nil, h.inviteLinkGone()
 		case errors.Is(err, auth.ErrLinkCodes):
-			return nil, huma.Error429TooManyRequests("这个邀请链接能发送的验证码已达上限，不能再获取新的验证码。已经收到的验证码仍然可以使用，已有账号可以在登录页正常登录。")
+			return nil, huma.Error429TooManyRequests("这个邀请链接能发送的验证码已达上限，不能再获取新的验证码。已经收到的验证码仍然可以使用，" + h.loginPageHint())
 		case errors.Is(err, notify.ErrJoinLimit):
-			return nil, huma.Error503ServiceUnavailable("今天通过邀请链接发送的验证码已达上限，请明天再试。已有账号可以在登录页正常登录。")
+			return nil, huma.Error503ServiceUnavailable("今天通过邀请链接发送的验证码已达上限，请明天再试。" + h.loginPageHint())
 		case errors.Is(err, notify.ErrDailyLimit):
 			return nil, huma.Error503ServiceUnavailable("今天的邮件发送额度已用完，请明天再试。")
 		case err != nil:
 			return nil, err
 		}
 		out := &codeOutput{Status: http.StatusAccepted}
-		out.Body.Message = fmt.Sprintf("如果该邮箱可以登录，几分钟内会收到验证码，%d 分钟内有效。", int(auth.CodeTTL.Minutes()))
+		out.Body.Message = h.codeMessage(q.Signup)
+		out.Body.Signup = string(q.Signup)
 		out.Body.Remaining, out.Body.ResendAfter = q.Remaining, wait
 		return out, nil
 	})
@@ -133,7 +162,7 @@ func (h *handlers) registerAuth(g huma.API) {
 		case errors.Is(err, auth.ErrInvalidCode):
 			return nil, huma.Error400BadRequest("验证码不正确或已失效。")
 		case errors.Is(err, auth.ErrInviteLink):
-			return nil, inviteLinkGone()
+			return nil, h.inviteLinkGone()
 		case errors.Is(err, auth.ErrDisabled):
 			return nil, huma.Error403Forbidden("该账号已停用。")
 		case err != nil:

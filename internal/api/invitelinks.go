@@ -17,7 +17,10 @@ import (
 // Public invitation links (docs/design.md §6.1): admins open them; the sign-up
 // page (/join) checks them and passes the token with the login code.
 
-func inviteLinkGone() error {
+func (h *handlers) inviteLinkGone() error {
+	if h.d.Site.RegistrationMode == auth.ModeOpen {
+		return huma.Error410Gone("这个邀请链接已失效。现在开放注册，可以直接用邮箱注册或登录。")
+	}
 	return huma.Error410Gone("这个邀请链接已失效。已有账号可以直接用邮箱登录。")
 }
 
@@ -83,14 +86,12 @@ func (h *handlers) registerInviteLinks(g huma.API) {
 		OperationID: "check-invite-link", Method: http.MethodPost, Path: "/auth/invite-link",
 		Summary: "Check a public invitation link", Tags: []string{"auth"},
 		Description: "410 when the link has expired, has no places left or was revoked (one answer for all). " +
-			"409 when registration is open and no link is needed.",
+			"Links work whether or not registration is open.",
 	}, func(ctx context.Context, in *inviteLinkCheckInput) (*inviteLinkCheckOutput, error) {
 		exp, err := h.d.Auth.CheckInviteLink(ctx, in.Body.Token)
 		switch {
-		case errors.Is(err, auth.ErrRegistrationOpen):
-			return nil, huma.Error409Conflict("现在开放注册，直接用邮箱登录即可。")
 		case errors.Is(err, auth.ErrInviteLink):
-			return nil, inviteLinkGone()
+			return nil, h.inviteLinkGone()
 		case err != nil:
 			return nil, err
 		}
@@ -123,8 +124,8 @@ func (h *handlers) registerInviteLinks(g huma.API) {
 	huma.Register(g, huma.Operation{
 		OperationID: "admin-create-invite-link", Method: http.MethodPost, Path: "/admin/invite-links",
 		Summary: "Open a public invitation link", Tags: tags, Security: loggedIn, DefaultStatus: http.StatusCreated,
-		Description: "Anyone with the link can sign up during valid_hours, until max_uses accounts were created. " +
-			"409 when registration is open.",
+		Description: "Anyone with the link can sign up during valid_hours, until max_uses accounts were created, " +
+			"with an address of any domain.",
 	}, func(ctx context.Context, in *createInviteLinkInput) (*inviteLinkOutput, error) {
 		if err := requireAdmin(ctx); err != nil {
 			return nil, err
@@ -132,8 +133,6 @@ func (h *handlers) registerInviteLinks(g huma.API) {
 		me := principalFrom(ctx).User.ID
 		l, err := h.d.Auth.CreateInviteLink(ctx, &me, in.Body.MaxUses, time.Duration(in.Body.ValidHours)*time.Hour, in.Body.Note)
 		switch {
-		case errors.Is(err, auth.ErrRegistrationOpen):
-			return nil, huma.Error409Conflict("现在开放注册，不需要邀请链接。")
 		case errors.Is(err, auth.ErrLinkSettings):
 			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("名额为 1～%d，有效期为 1 小时～%d 天，备注最多 %d 个字。",
 				auth.LinkMaxUses, int(auth.LinkMaxValid.Hours()/24), auth.LinkNoteMax))

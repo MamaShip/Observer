@@ -65,7 +65,7 @@ type Deps struct {
 // Site is public information the web app needs before login.
 type Site struct {
 	ServiceName      string       `json:"service_name"`
-	RegistrationMode string       `json:"registration_mode" enum:"open,invite" doc:"invite: only addresses an admin invited receive login codes"`
+	RegistrationMode string       `json:"registration_mode" enum:"open,invite" doc:"open: anyone with a supported mailbox can sign up; invite: only invited addresses receive login codes. Invitations work in both"`
 	WatchDays        int          `json:"watch_days" doc:"How long each article is watched"`
 	CodesPerDay      int          `json:"codes_per_day" doc:"Login codes one email can request per day (Beijing time)"`
 	CodeTTLMinutes   int          `json:"code_ttl_minutes"`

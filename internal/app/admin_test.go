@@ -89,13 +89,12 @@ func TestAdminConsole(t *testing.T) {
 
 	// Accounts.
 	alice.api(http.MethodPost, "/admin/users", map[string]string{"email": "Bob@Example.com"}, http.StatusCreated, nil)
-	// Registration is open here: users have nothing to invite.
+	// Admins can invite in open registration too, from the first day.
 	var invs api.Invitations
 	alice.api(http.MethodGet, "/invites", nil, 200, &invs)
-	if invs.CanInvite {
+	if !invs.CanInvite || invs.MonthlyLimit != 0 {
 		t.Errorf("open mode invitations = %+v", invs)
 	}
-	alice.api(http.MethodPost, "/invites", map[string]string{"email": "carol@example.com"}, http.StatusConflict, nil)
 	alice.api(http.MethodPost, "/admin/users", map[string]string{"email": "bob@example.com"}, http.StatusCreated, nil)
 	alice.api(http.MethodPost, "/admin/users", map[string]string{"email": "nope"}, http.StatusUnprocessableEntity, nil)
 	var users struct {

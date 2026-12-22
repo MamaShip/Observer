@@ -196,9 +196,6 @@ func adminInviteLink(ctx context.Context, cfg config.Config, pool *pgxpool.Pool,
 			return err
 		}
 		l, err := svc.CreateInviteLink(ctx, nil, *n, *valid, *note)
-		if errors.Is(err, auth.ErrRegistrationOpen) {
-			return errors.New("registration is open: no invitation link is needed")
-		}
 		if errors.Is(err, auth.ErrLinkSettings) {
 			return fmt.Errorf("-n is 1 to %d, -valid 1h to %s, -note at most %d characters", auth.LinkMaxUses, auth.LinkMaxValid, auth.LinkNoteMax)
 		}

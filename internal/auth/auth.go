@@ -29,7 +29,7 @@ import (
 // Registration modes.
 const (
 	ModeOpen   = "open"   // anyone can sign up by logging in
-	ModeInvite = "invite" // only provisioned accounts can log in
+	ModeInvite = "invite" // only provisioned accounts can log in; others need an invitation link
 )
 
 // Lifetimes and limits.
@@ -138,6 +138,36 @@ func NormalizeEmail(s string) (string, error) {
 type CodeQuota struct {
 	Remaining int           // codes this address can still request today
 	ResendIn  time.Duration // wait before requesting another; 0 if none left
+	// Signup says what an address without an account can expect in open
+	// mode; empty in invite mode and through an invitation link. It depends
+	// only on the address's domain and the day's budget, never on whether
+	// the address has an account.
+	Signup SignupState
+}
+
+// SignupState is whether new accounts are being opened for an address's domain.
+type SignupState string
+
+// Signup states. In the last two only addresses with an account get a code.
+const (
+	SignupOpen   SignupState = "open"
+	SignupDomain SignupState = "domain" // the domain is not in Config.SignupDomains
+	SignupPaused SignupState = "paused" // today's budget for new accounts is used up
+)
+
+// signupState is the state for a request without an invitation link.
+func (s *Service) signupState(ctx context.Context, email string) (SignupState, error) {
+	if s.cfg.Mode != ModeOpen {
+		return "", nil
+	}
+	if !s.domainAllowed(email) {
+		return SignupDomain, nil
+	}
+	err := s.sender.CheckCodeBudget(ctx, CodeSignup)
+	if errors.Is(err, ErrSignupLimit) {
+		return SignupPaused, nil
+	}
+	return SignupOpen, err
 }
 
 // today is the Beijing calendar day of t, as a date value.
@@ -159,12 +189,15 @@ func today(t time.Time) time.Time {
 // given back together when the email cannot be sent: nothing is used up by
 // an error, and the address's previous code stays its latest.
 //
-// In invite mode, link is a public invitation link's token (or ""): with an
-// open link, an address without an account receives a code too. Every
-// request through a link counts towards its cap, whoever it is for, and a
-// closed link is ErrInviteLink before anything is counted for the address.
-// An open link that has sent all its codes is ErrLinkCodes: the codes it
-// sent still work.
+// In open mode an address without an account receives a code too, from the
+// budget for new accounts, if its domain may sign up; CodeQuota.Signup tells
+// everyone alike when it may not or that budget is used up.
+//
+// link is a public invitation link's token (or ""): with an open link, any
+// address without an account receives a code, in either mode. Every request
+// through a link counts towards its cap, whoever it is for, and a closed link
+// is ErrInviteLink before anything is counted for the address. An open link
+// that has sent all its codes is ErrLinkCodes: the codes it sent still work.
 func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.Addr) (CodeQuota, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
@@ -178,7 +211,7 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 	mailbox, day := mailboxKey(email), today(now)
 
 	var inviteLink *db.InviteLink
-	if link != "" && s.cfg.Mode == ModeInvite {
+	if link != "" {
 		l, err := s.openLink(ctx, s.q, link, false)
 		if err != nil {
 			return CodeQuota{}, err
@@ -188,10 +221,24 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 		}
 		inviteLink = &l
 	}
+	// What requests that send nothing answer by: codes through a link use its
+	// own budget, account or not, so running out of it says nothing about the
+	// address.
+	var (
+		signup SignupState
+		kind   = CodeJoin
+	)
+	if inviteLink == nil {
+		kind = CodeLogin
+		if signup, err = s.signupState(ctx, email); err != nil {
+			return CodeQuota{}, err
+		}
+	}
 
 	var (
 		quota  CodeQuota
 		userID *uuid.UUID
+		send   = kind
 		code   string
 		codeID uuid.UUID
 		skip   string // why no email goes out, if none does
@@ -228,7 +275,7 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 				return s.closedLinkError(ctx, q, inviteLink.ID)
 			}
 		}
-		quota = CodeQuota{Remaining: CodesPerDay - int(sent)}
+		quota = CodeQuota{Remaining: CodesPerDay - int(sent), Signup: signup}
 		if quota.Remaining > 0 {
 			quota.ResendIn = ResendAfter
 		}
@@ -242,8 +289,15 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 			}
 			userID = &user.ID
 		case errors.Is(err, pgx.ErrNoRows):
-			if s.cfg.Mode != ModeOpen && inviteLink == nil {
+			switch {
+			case inviteLink != nil:
+			case signup == SignupOpen:
+				send = CodeSignup
+			case signup == "":
 				skip = "not invited"
+				return nil
+			default:
+				skip = "no new account: " + string(signup)
 				return nil
 			}
 		default:
@@ -267,26 +321,29 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 		return CodeQuota{}, err
 	}
 
-	// Codes through a link use its own budget, account or not, so running
-	// out of that budget says nothing about the address.
-	kind := CodeLogin
-	if inviteLink != nil {
-		kind = CodeJoin
-	}
-	if skip != "" {
-		// Answer as if an email were sent, including when none could be.
-		if err := s.sender.CheckCodeBudget(ctx, kind); err != nil {
-			s.giveBack(ctx, log, mailbox, day, inviteLink, nil)
+	if skip == "" {
+		err := s.sender.SendCode(ctx, send, email, code, userID, CodeTTL)
+		if err == nil {
+			return quota, nil
+		}
+		if send != CodeSignup || !errors.Is(err, ErrSignupLimit) {
+			// Not the user's fault: give the attempt back.
+			s.giveBack(ctx, log, mailbox, day, inviteLink, &codeID)
 			return CodeQuota{}, err
 		}
-		log.Info("login code not sent: " + skip)
-		return quota, nil
+		// Another request took the budget's last place meanwhile: answer
+		// as if it had been used up from the start.
+		if err := s.q.DeleteLoginCode(context.WithoutCancel(ctx), codeID); err != nil {
+			log.Error("could not delete an unsent login code", "err", err)
+		}
+		quota.Signup, skip = SignupPaused, "no new account: "+string(SignupPaused)
 	}
-	if err := s.sender.SendCode(ctx, kind, email, code, userID, CodeTTL); err != nil {
-		// Not the user's fault: give the attempt back.
-		s.giveBack(ctx, log, mailbox, day, inviteLink, &codeID)
+	// Answer as if an email were sent, including when none could be.
+	if err := s.sender.CheckCodeBudget(ctx, kind); err != nil {
+		s.giveBack(ctx, log, mailbox, day, inviteLink, nil)
 		return CodeQuota{}, err
 	}
+	log.Info("login code not sent: " + skip)
 	return quota, nil
 }
 
@@ -323,10 +380,8 @@ type Session struct {
 }
 
 // Verify checks the latest code sent to email and starts a session. Each
-// call uses up one of the code's guesses. In open mode the first login
-// creates the account; in invite mode, an address without one gets it on a
-// place of the public invitation link (token link), or ErrInviteLink when
-// the link has closed. An existing account just logs in, link or not.
+// call uses up one of the code's guesses. The first login creates the
+// account (see signUp). An existing account just logs in, link or not.
 func (s *Service) Verify(ctx context.Context, email, code, link, userAgent string) (Session, error) {
 	email, err := NormalizeEmail(email)
 	if err != nil {
@@ -359,13 +414,8 @@ func (s *Service) Verify(ctx context.Context, email, code, link, userAgent strin
 			return ErrInvalidCode // used concurrently
 		}
 		user, err := q.GetUserByEmailForUpdate(ctx, email)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows) && s.cfg.Mode == ModeOpen:
-			user, err = q.CreateUser(ctx, email)
-		case errors.Is(err, pgx.ErrNoRows) && link != "":
-			user, err = s.signUpThroughLink(ctx, q, email, link)
-		case errors.Is(err, pgx.ErrNoRows):
-			return ErrInvalidCode // account removed after the code was sent
+		if errors.Is(err, pgx.ErrNoRows) {
+			user, err = s.signUp(ctx, q, email, link)
 		}
 		if err != nil {
 			return err
@@ -380,6 +430,26 @@ func (s *Service) Verify(ctx context.Context, email, code, link, userAgent strin
 		return err
 	})
 	return out, err
+}
+
+// signUp creates the account of an address that proved its mailbox, inside
+// Verify's transaction: on a place of the public invitation link (token link)
+// if there is one, else by itself in open mode when its domain may sign up.
+// When the link has closed since the code was sent, open mode still lets such
+// an address in; otherwise that is ErrInviteLink. Without either way in,
+// the account was removed, or registration closed, after the code was sent.
+func (s *Service) signUp(ctx context.Context, q *db.Queries, email, link string) (db.User, error) {
+	open := s.cfg.Mode == ModeOpen && s.domainAllowed(email)
+	if link != "" {
+		user, err := s.signUpThroughLink(ctx, q, email, link)
+		if !open || !errors.Is(err, ErrInviteLink) {
+			return user, err
+		}
+	}
+	if !open {
+		return db.User{}, ErrInvalidCode
+	}
+	return q.CreateUser(ctx, email)
 }
 
 // IssueSession starts a session for an active user without a login code.

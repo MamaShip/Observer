@@ -19,7 +19,9 @@ import (
 // Public invitation links (docs/design.md §6.1): an admin opens a link for a
 // number of new accounts and a period. Holders still prove their address
 // with a login code; the link only lets an unknown address receive one and
-// create its account. A place is used only when an account is created.
+// create its account. A place is used only when an account is created. They
+// work in open mode too: a link admits any domain, has its own email budget
+// and records where an account came from.
 
 // Limits of a link's settings.
 const (
@@ -38,11 +40,8 @@ const (
 	LinkRevoked = "revoked"
 )
 
-// Errors from CreateInviteLink.
-var (
-	ErrRegistrationOpen = errors.New("registration is open; invitations are not needed")
-	ErrLinkSettings     = errors.New("invitation link settings out of range")
-)
+// ErrLinkSettings is CreateInviteLink refusing its arguments.
+var ErrLinkSettings = errors.New("invitation link settings out of range")
 
 // ErrLinkCodes means a link that is still open has sent all the login
 // codes it may: codes already sent still sign up, but no new ones go out.
@@ -142,9 +141,6 @@ func (s *Service) openLink(ctx context.Context, q *db.Queries, token string, loc
 // CreateInviteLink opens a link for maxUses new accounts during valid.
 // creatorID is nil from the command line.
 func (s *Service) CreateInviteLink(ctx context.Context, creatorID *uuid.UUID, maxUses int, valid time.Duration, note string) (db.InviteLink, error) {
-	if s.cfg.Mode != ModeInvite {
-		return db.InviteLink{}, ErrRegistrationOpen
-	}
 	note = strings.TrimSpace(note)
 	if maxUses < 1 || maxUses > LinkMaxUses || valid < LinkMinValid || valid > LinkMaxValid ||
 		!utf8.ValidString(note) || utf8.RuneCountInString(note) > LinkNoteMax {
@@ -174,9 +170,6 @@ func (s *Service) RevokeInviteLink(ctx context.Context, id uuid.UUID) error {
 
 // CheckInviteLink tells the sign-up page until when a link is open.
 func (s *Service) CheckInviteLink(ctx context.Context, token string) (time.Time, error) {
-	if s.cfg.Mode != ModeInvite {
-		return time.Time{}, ErrRegistrationOpen
-	}
 	l, err := s.openLink(ctx, s.q, token, false)
 	return l.ExpiresAt, err
 }

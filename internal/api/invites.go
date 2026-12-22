@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -28,7 +29,8 @@ type Invitation struct {
 // Invitations are the user's invitations and this month's allowance.
 type Invitations struct {
 	Items         []Invitation `json:"items" doc:"Newest first, at most 100"`
-	CanInvite     bool         `json:"can_invite" doc:"False when registration is open or invitations are only for admins"`
+	CanInvite     bool         `json:"can_invite" doc:"False when invitations are only for admins"`
+	InviteFrom    *time.Time   `json:"invite_from,omitempty" doc:"Present while the account is too new to invite: when it may start"`
 	UsedThisMonth int          `json:"used_this_month" doc:"Invitations sent this month (Beijing time)"`
 	MonthlyLimit  int          `json:"monthly_limit" doc:"Invitations per month; 0 means no limit"`
 }
@@ -53,8 +55,6 @@ type inviteOutput struct {
 // invite at all.
 func (h *handlers) inviteLimit(u db.User) int {
 	switch {
-	case h.d.Site.RegistrationMode != auth.ModeInvite:
-		return -1
 	case u.Role == "admin":
 		return 0
 	case h.d.Limits.MonthlyInvites <= 0:
@@ -82,6 +82,9 @@ func (h *handlers) registerInvites(g huma.API) {
 		out := &invitationsOutput{Body: Invitations{
 			Items: []Invitation{}, CanInvite: limit >= 0, UsedThisMonth: quota.Used, MonthlyLimit: max(limit, 0),
 		}}
+		if from := auth.InviteFrom(u); time.Now().Before(from) {
+			out.Body.InviteFrom = &from
+		}
 		for _, r := range rows {
 			status := "pending"
 			if r.Accepted {
@@ -96,14 +99,13 @@ func (h *handlers) registerInvites(g huma.API) {
 		OperationID: "create-invite", Method: http.MethodPost, Path: "/invites",
 		Summary: "Invite an email address", Tags: tags, Security: loggedIn, DefaultStatus: http.StatusCreated,
 		Description: "Queues a one-time email link for first-time registration. " +
-			"Every invitation counts toward the monthly allowance, except repeating one of your own.",
+			"Every invitation counts toward the monthly allowance, except repeating one of your own. " +
+			"Accounts under a week old cannot invite (403), and only admins can invite addresses " +
+			"whose domain may not sign up by itself (422).",
 	}, func(ctx context.Context, in *inviteInput) (*inviteOutput, error) {
 		u := principalFrom(ctx).User
 		limit := h.inviteLimit(u)
 		if limit < 0 {
-			if h.d.Site.RegistrationMode != auth.ModeInvite {
-				return nil, huma.Error409Conflict("现在开放注册，任何人都可以直接登录，不需要邀请。")
-			}
 			return nil, huma.Error403Forbidden("目前只有管理员可以邀请。")
 		}
 		return h.invite(ctx, in.Body.Email, limit)
@@ -136,6 +138,12 @@ func (h *handlers) invite(ctx context.Context, email string, limit int) (*invite
 		return nil, huma.Error422UnprocessableEntity("邮箱地址格式不正确。")
 	case errors.Is(err, auth.ErrInviteSelf):
 		return nil, huma.Error422UnprocessableEntity("这是你自己的邮箱。")
+	case errors.Is(err, auth.ErrInviteTooNew):
+		from := auth.InviteFrom(principalFrom(ctx).User).In(auth.Beijing)
+		return nil, huma.Error403Forbidden(fmt.Sprintf("注册满 %d 天后才能邀请朋友，你从 %s（北京时间）起可以邀请。",
+			int(auth.InviteMinAge.Hours()/24), from.Format("1 月 2 日 15:04")))
+	case errors.Is(err, auth.ErrInviteDomain):
+		return nil, huma.Error422UnprocessableEntity("暂不支持邀请这个域名的邮箱。企业、学校等邮箱，请联系管理员邀请。")
 	case errors.Is(err, auth.ErrNoInvitesLeft):
 		return nil, huma.Error429TooManyRequests("本月的 " + strconv.Itoa(limit) + " 个邀请名额已用完，下月 1 日（北京时间）恢复。")
 	case err != nil:
