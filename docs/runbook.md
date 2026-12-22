@@ -35,7 +35,7 @@
    openssl rand -hex 32   # SIGNING_KEY
    chmod 600 .env
    ```
-   在 `.env` 中将 `DOMAIN` 改为你的站点域名，`SERVICE_NAME` 改为你想展示的名称，并清空 `TOOLKIT_URL` 和 `TOOLKIT_NAME`（它们让页脚链接到折光观察者所属的工具集，自己的站点用不上）。选择 `REGISTRATION_MODE=invite`（受邀邮箱才能登录）或 `open`（开放注册）。开放注册只接受主流邮箱，用 `SIGNUP_EMAIL_DOMAINS` 可以换成自己的域名列表；这份列表在两种模式下都约束普通用户的邀请，`*` 表示不限。
+   在 `.env` 中将 `DOMAIN` 改为你的站点域名，`SERVICE_NAME` 改为你想展示的名称，并清空 `TOOLKIT_URL` 和 `TOOLKIT_NAME`（它们让页脚链接到折光观察者所属的工具集，自己的站点用不上）。选择 `REGISTRATION_MODE=invite`（受邀邮箱才能登录）或 `open`（开放注册）。开放注册默认只接受主流邮箱，之后可以在后台「注册域名」页增删；这份名单在两种模式下都约束普通用户的邀请。`SIGNUP_EMAIL_DOMAINS` 一般留空，写了域名列表或 `*`（不限）就以它为准，后台只能查看。
 
    填写自己的 SMTP 发信配置和已验证的发件地址（`MAIL_FROM`），供站点发送验证码和删除提醒。将 `S3_ENDPOINT`、`S3_REGION`、`S3_BUCKET` 和访问密钥改为自己的 S3 兼容对象存储配置。文章、图片和数据库备份会写入这个存储桶。
 4. **选择镜像。** 默认使用项目发布的 `ghcr.io/mamaship/observer:latest`。如果使用私有镜像，先在服务器上用有读取权限的账号运行 `docker login ghcr.io`。也可以在开发机上运行 `make image`，将自行构建的镜像传到服务器。
@@ -92,7 +92,7 @@ cd web && BASE=https://observer.example.org SESSION=$TOKEN ARTICLE=https://mp.we
 
 **出现滥用时**，把 `REGISTRATION_MODE` 改回 `invite` 并执行 `dc up -d app`。已有账号和邀请不受影响，已注册的账号保留；可疑账号用 `observer admin disable` 停用。
 
-企业、学校等白名单外的邮箱由管理员邀请：后台账户页、`observer admin invite`，或发一个公共邀请链接。某个域名常有人用时，把它加进 `SIGNUP_EMAIL_DOMAINS`（设置后会替换内置列表，要写全）。
+企业、学校等白名单外的邮箱由管理员邀请：后台账户页、`observer admin invite`，或发一个公共邀请链接。某个域名常有人用时，在后台「注册域名」页把它加入名单，立即生效，不用重启。如果页面显示只能查看，先清空 `.env` 的 `SIGNUP_EMAIL_DOMAINS`，再执行 `dc up -d app`。回滚到 v0.6.0 或更早的版本时，后台的名单暂时不起作用，再次升级后恢复。
 
 ## 发布新版本
 
