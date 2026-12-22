@@ -22,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/time/rate"
 
 	"github.com/MamaShip/Observer/internal/store/db"
 )
@@ -41,7 +40,7 @@ const (
 	codeAttempts      = 5 // guesses per code
 	SessionTTL        = 60 * 24 * time.Hour
 	sessionTouchEvery = time.Hour
-	codesPerIPPerHour = 10
+	codesPerIPPerDay  = 10 // Beijing calendar day; IPv6 counts by /64
 )
 
 // Beijing is where "today" is counted for the daily code limit; users are
@@ -55,7 +54,7 @@ const CookieName = "__Host-session"
 // Errors.
 var (
 	ErrInvalidEmail = errors.New("invalid email address")
-	ErrRateLimited  = errors.New("too many login requests from this address")
+	ErrRateLimited  = errors.New("too many login requests from this network address today")
 	ErrTooSoon      = errors.New("a code was requested less than a minute ago")
 	ErrTryTomorrow  = errors.New("no more codes for this email today")
 	ErrInvalidCode  = errors.New("login code is wrong, expired or already used")
@@ -78,6 +77,10 @@ type MailSender interface {
 // Config configures the service.
 type Config struct {
 	Mode string
+	// SignupDomains are the mailbox domains that may sign up without an
+	// admin's invitation, in lower case; nil means any. The configuration
+	// always sets it (SIGNUP_EMAIL_DOMAINS).
+	SignupDomains []string
 	// LinkKey signs public invitation links (SIGNING_KEY). Without it a
 	// random key is used, and links stop working after a restart.
 	LinkKey []byte
@@ -105,7 +108,7 @@ func New(pool *pgxpool.Pool, sender MailSender, cfg Config, log *slog.Logger) *S
 	}
 	return &Service{
 		pool: pool, q: db.New(pool), sender: sender, cfg: cfg, log: log.With("component", "auth"), now: time.Now,
-		ips:     newIPLimiter(rate.Every(time.Hour/codesPerIPPerHour), codesPerIPPerHour),
+		ips:     newIPLimiter(codesPerIPPerDay),
 		linkKey: deriveLinkKey(secret),
 	}
 }
@@ -132,8 +135,8 @@ func today(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
-// RequestCode emails a login code. Every address gets CodesPerDay a day,
-// at least ResendAfter apart; past that it returns ErrTryTomorrow or
+// RequestCode emails a login code. Every mailbox gets CodesPerDay a day
+// (aliases count together), at least ResendAfter apart; past that it returns ErrTryTomorrow or
 // ErrTooSoon (with the quota filled in). The limit is counted the same way
 // for every address, and the request succeeds silently when no email is sent
 // (unknown address in invite mode, disabled account), so the answers do not
@@ -160,8 +163,8 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 	if ip.IsValid() && !s.ips.allow(ip, now) {
 		return CodeQuota{}, ErrRateLimited
 	}
-	log := s.log.With("email_domain", email[strings.LastIndex(email, "@")+1:])
-	day := today(now)
+	log := s.log.With("email_domain", emailDomain(email))
+	mailbox, day := mailboxKey(email), today(now)
 
 	var inviteLink *db.InviteLink
 	if link != "" && s.cfg.Mode == ModeInvite {
@@ -185,10 +188,10 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		sent, err := q.ClaimLoginRequest(ctx, db.ClaimLoginRequestParams{
-			Email: email, Day: day, Now: now, PerDay: CodesPerDay, ResendBefore: now.Add(-ResendAfter),
+			Email: mailbox, Day: day, Now: now, PerDay: CodesPerDay, ResendBefore: now.Add(-ResendAfter),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			r, err := q.GetLoginRequest(ctx, db.GetLoginRequestParams{Email: email, Day: day})
+			r, err := q.GetLoginRequest(ctx, db.GetLoginRequestParams{Email: mailbox, Day: day})
 			if err != nil {
 				return err
 			}
@@ -259,7 +262,7 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 	if skip != "" {
 		// Answer as if an email were sent, including when none could be.
 		if err := s.sender.CheckLoginBudget(ctx, join); err != nil {
-			s.giveBack(ctx, log, email, day, inviteLink, nil)
+			s.giveBack(ctx, log, mailbox, day, inviteLink, nil)
 			return CodeQuota{}, err
 		}
 		log.Info("login code not sent: " + skip)
@@ -271,7 +274,7 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 	}
 	if err := send(ctx, email, code, userID, CodeTTL); err != nil {
 		// Not the user's fault: give the attempt back.
-		s.giveBack(ctx, log, email, day, inviteLink, &codeID)
+		s.giveBack(ctx, log, mailbox, day, inviteLink, &codeID)
 		return CodeQuota{}, err
 	}
 	return quota, nil
@@ -280,11 +283,11 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 // giveBack undoes what a code request counted when its email could not be
 // sent: the address's claim, the link's (if any) and the code made for it
 // (if any), so the address's previous code is its latest again.
-func (s *Service) giveBack(ctx context.Context, log *slog.Logger, email string, day time.Time, link *db.InviteLink, codeID *uuid.UUID) {
+func (s *Service) giveBack(ctx context.Context, log *slog.Logger, mailbox string, day time.Time, link *db.InviteLink, codeID *uuid.UUID) {
 	ctx = context.WithoutCancel(ctx)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.ReleaseLoginRequest(ctx, db.ReleaseLoginRequestParams{Email: email, Day: day}); err != nil {
+		if err := q.ReleaseLoginRequest(ctx, db.ReleaseLoginRequestParams{Email: mailbox, Day: day}); err != nil {
 			return err
 		}
 		if link != nil {
@@ -571,40 +574,41 @@ func hashToken(t string) ([]byte, bool) {
 	return h[:], true
 }
 
-// ipLimiter is a per-address token bucket, forgotten after an hour idle.
+// maxTrackedIPs bounds the limiter's memory. Past it the counts start over:
+// the daily email budgets still hold.
+const maxTrackedIPs = 50000
+
+// ipLimiter counts code requests per network address and Beijing day, in
+// memory: a restart forgets them.
 type ipLimiter struct {
-	mu      sync.Mutex
-	every   rate.Limit
-	burst   int
-	buckets map[netip.Addr]*ipBucket
+	mu     sync.Mutex
+	perDay int
+	day    time.Time
+	count  map[netip.Addr]int
 }
 
-type ipBucket struct {
-	lim  *rate.Limiter
-	seen time.Time
-}
-
-func newIPLimiter(every rate.Limit, burst int) *ipLimiter {
-	return &ipLimiter{every: every, burst: burst, buckets: map[netip.Addr]*ipBucket{}}
+func newIPLimiter(perDay int) *ipLimiter {
+	return &ipLimiter{perDay: perDay, count: map[netip.Addr]int{}}
 }
 
 func (l *ipLimiter) allow(ip netip.Addr, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.buckets) > 10000 {
-		for k, b := range l.buckets {
-			if now.Sub(b.seen) > time.Hour {
-				delete(l.buckets, k)
-			}
+	if ip.Is6() && !ip.Is4In6() {
+		// One subscriber holds at least a /64 and can use any address in it.
+		if p, err := ip.Prefix(64); err == nil {
+			ip = p.Addr()
 		}
 	}
-	b := l.buckets[ip]
-	if b == nil {
-		b = &ipBucket{lim: rate.NewLimiter(l.every, l.burst)}
-		l.buckets[ip] = b
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if d := today(now); !d.Equal(l.day) || (len(l.count) >= maxTrackedIPs && l.count[ip] == 0) {
+		l.day = d
+		clear(l.count)
 	}
-	b.seen = now
-	return b.lim.AllowN(now, 1)
+	if l.count[ip] >= l.perDay {
+		return false
+	}
+	l.count[ip]++
+	return true
 }
 
 func nonEmpty(s string) *string {

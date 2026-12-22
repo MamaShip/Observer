@@ -82,7 +82,7 @@ func runAdmin(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		svc := auth.New(pool, nil, auth.Config{Mode: cfg.RegistrationMode}, log)
+		svc := auth.New(pool, nil, cfg.Auth(), log)
 		svc.SetJobs(rc)
 		if err := svc.InviteFromCLI(ctx, rest[0]); err != nil {
 			return err
@@ -157,7 +157,7 @@ func runAdmin(ctx context.Context, args []string) error {
 		if len(rest) != 1 {
 			return errors.New("usage: observer admin session <email>")
 		}
-		sess, err := auth.New(pool, nil, auth.Config{Mode: cfg.RegistrationMode}, slog.New(slog.DiscardHandler)).IssueSession(ctx, rest[0], "observer admin session")
+		sess, err := auth.New(pool, nil, cfg.Auth(), slog.New(slog.DiscardHandler)).IssueSession(ctx, rest[0], "observer admin session")
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("no account with that email (observer admin invite creates one)")
 		}
@@ -185,7 +185,7 @@ func adminInviteLink(ctx context.Context, cfg config.Config, pool *pgxpool.Pool,
 	if cfg.SigningKey == "" && args[0] != "revoke" {
 		return errors.New("SIGNING_KEY is not set: links made here would not match the server's")
 	}
-	svc := auth.New(pool, nil, auth.Config{Mode: cfg.RegistrationMode, LinkKey: []byte(cfg.SigningKey)}, slog.New(slog.DiscardHandler))
+	svc := auth.New(pool, nil, cfg.Auth(), slog.New(slog.DiscardHandler))
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("invite-link create", flag.ContinueOnError)

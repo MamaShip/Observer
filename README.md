@@ -6,7 +6,7 @@
 </p>
 
 
-**[官网 → ob.portkey.click](https://ob.portkey.click)**
+官网 → **[ob.portkey.click](https://ob.portkey.click)**
 
 想留存的微信公众号文章，可以在原文还能打开时，把链接交给折光观察者。它会保存文章，并在观察期内定期检查可访问性。如果文章被删除，你会收到邮件，也可以回来阅读之前保存的备份。
 

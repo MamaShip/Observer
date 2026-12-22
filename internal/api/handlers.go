@@ -100,7 +100,7 @@ func (h *handlers) registerAuth(g huma.API) {
 		case errors.Is(err, auth.ErrInvalidEmail):
 			return nil, huma.Error422UnprocessableEntity("邮箱地址格式不正确。")
 		case errors.Is(err, auth.ErrRateLimited):
-			return nil, huma.Error429TooManyRequests("请求过于频繁，请稍后再试。")
+			return nil, huma.Error429TooManyRequests("当前网络今天获取验证码的次数已达上限，请明天再试，或换一个网络。")
 		case errors.Is(err, auth.ErrTooSoon):
 			return nil, huma.ErrorWithHeaders(huma.Error429TooManyRequests(fmt.Sprintf("验证码已发送，请 %d 秒后再重新获取。", wait)),
 				http.Header{"Retry-After": {strconv.Itoa(wait)}})

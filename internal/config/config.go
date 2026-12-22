@@ -42,9 +42,13 @@ type Config struct {
 	ToolkitURL  string `env:"TOOLKIT_URL"`
 	ToolkitName string `env:"TOOLKIT_NAME"`
 
-	RegistrationMode    string `env:"REGISTRATION_MODE" envDefault:"invite"` // open or invite
-	MaxOpenWatches      int    `env:"MAX_OPEN_WATCHES" envDefault:"50"`
-	MaxDailySubmissions int    `env:"MAX_DAILY_SUBMISSIONS" envDefault:"30"`
+	RegistrationMode string `env:"REGISTRATION_MODE" envDefault:"invite"` // open or invite
+	// Mailbox domains whose addresses may sign up by themselves or be invited
+	// by ordinary users; empty means auth.DefaultSignupDomains, * any domain.
+	// Load resolves it: afterwards nil means any.
+	SignupEmailDomains  []string `env:"SIGNUP_EMAIL_DOMAINS" envSeparator:","`
+	MaxOpenWatches      int      `env:"MAX_OPEN_WATCHES" envDefault:"50"`
+	MaxDailySubmissions int      `env:"MAX_DAILY_SUBMISSIONS" envDefault:"30"`
 	// Invitations each user may send per month in invite mode; 0 means only
 	// admins invite. Admins have no limit.
 	MonthlyInviteLimit int `env:"MONTHLY_INVITE_LIMIT" envDefault:"5"`
@@ -129,6 +133,11 @@ func Load() (Config, error) {
 	if c.RegistrationMode != auth.ModeOpen && c.RegistrationMode != auth.ModeInvite {
 		errs = append(errs, fmt.Errorf("REGISTRATION_MODE must be open or invite, got %q", c.RegistrationMode))
 	}
+	if d, err := signupDomains(c.SignupEmailDomains); err != nil {
+		errs = append(errs, err)
+	} else {
+		c.SignupEmailDomains = d
+	}
 	if c.SigningKey != "" && len(c.SigningKey) < 32 {
 		errs = append(errs, errors.New("SIGNING_KEY must be at least 32 characters (try: openssl rand -hex 32)"))
 	}
@@ -192,6 +201,41 @@ func Load() (Config, error) {
 }
 
 var reWechatToken = regexp.MustCompile(`^[A-Za-z0-9]{3,32}$`)
+
+var reDomain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z0-9]$`)
+
+// signupDomains resolves SIGNUP_EMAIL_DOMAINS: the default list when nothing
+// is set, nil (any domain) for *.
+func signupDomains(in []string) ([]string, error) {
+	var out []string
+	star := false
+	for _, d := range in {
+		d = strings.ToLower(strings.TrimSpace(d))
+		switch {
+		case d == "":
+		case d == "*":
+			star = true
+		case !reDomain.MatchString(d):
+			return nil, fmt.Errorf("SIGNUP_EMAIL_DOMAINS: %q is not a domain like example.com", d)
+		default:
+			out = append(out, d)
+		}
+	}
+	switch {
+	case star && len(out) > 0:
+		return nil, errors.New("SIGNUP_EMAIL_DOMAINS: use either * or a list of domains")
+	case star:
+		return nil, nil
+	case len(out) == 0:
+		return auth.DefaultSignupDomains, nil
+	}
+	return out, nil
+}
+
+// Auth is the login service configuration.
+func (c Config) Auth() auth.Config {
+	return auth.Config{Mode: c.RegistrationMode, SignupDomains: c.SignupEmailDomains, LinkKey: []byte(c.SigningKey)}
+}
 
 // Wechat reports whether the Official Account entry is on.
 func (c Config) Wechat() bool { return c.WechatToken != "" }

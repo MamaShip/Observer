@@ -2,9 +2,12 @@ package config
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MamaShip/Observer/internal/auth"
 )
 
 func setRequired(t *testing.T) {
@@ -41,6 +44,9 @@ func TestLoadErrors(t *testing.T) {
 		{"base URL with path", "BASE_URL", "https://example.com/app", "origin"},
 		{"short signing key", "SIGNING_KEY", "short", "SIGNING_KEY"},
 		{"bad mode", "REGISTRATION_MODE", "free", "REGISTRATION_MODE"},
+		{"bad signup domain", "SIGNUP_EMAIL_DOMAINS", "qq.com,@163.com", "SIGNUP_EMAIL_DOMAINS"},
+		{"signup domain without a dot", "SIGNUP_EMAIL_DOMAINS", "localhost", "SIGNUP_EMAIL_DOMAINS"},
+		{"signup domains and star", "SIGNUP_EMAIL_DOMAINS", "*,qq.com", "SIGNUP_EMAIL_DOMAINS"},
 		{"bad admin email", "ADMIN_EMAILS", "ops@example.com,nope", "ADMIN_EMAILS"},
 		{"smtp without from", "SMTP_HOST", "smtp.example.com", "MAIL_FROM"},
 		{"bad wechat token", "WECHAT_TOKEN", "has space", "WECHAT_TOKEN"},
@@ -57,6 +63,23 @@ func TestLoadErrors(t *testing.T) {
 				t.Fatalf("got %v, want an error mentioning %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestSignupDomains(t *testing.T) {
+	setRequired(t)
+	for value, want := range map[string][]string{
+		"": auth.DefaultSignupDomains, " , ": auth.DefaultSignupDomains, "*": nil,
+		" QQ.com , corp.example.cn,": {"qq.com", "corp.example.cn"},
+	} {
+		t.Setenv("SIGNUP_EMAIL_DOMAINS", value)
+		c, err := Load()
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		if got := c.Auth().SignupDomains; !slices.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("%q = %v, want %v", value, got, want)
+		}
 	}
 }
 

@@ -11,7 +11,7 @@ COMPOSE_DEV := docker compose -f deploy/compose.dev.yaml
 ## web app as last built by `make web`). Override HTTP_ADDR, BASE_URL and
 ## SNAP_BASE_URL in the environment to use other ports.
 dev: dev-db
-	DATABASE_URL='$(DEV_DATABASE_URL)' BLOB_DIR=data/blob REGISTRATION_MODE=open LOG_FORMAT=text LOG_LEVEL=debug go run ./cmd/observer serve
+	DATABASE_URL='$(DEV_DATABASE_URL)' BLOB_DIR=data/blob REGISTRATION_MODE=open SIGNUP_EMAIL_DOMAINS="*" LOG_FORMAT=text LOG_LEVEL=debug go run ./cmd/observer serve
 
 ## dev-db: start the development Postgres and wait until it is healthy
 dev-db:

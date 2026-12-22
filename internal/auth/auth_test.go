@@ -353,16 +353,20 @@ func TestDailyLimit(t *testing.T) {
 
 func TestIPRateLimit(t *testing.T) {
 	ctx := context.Background()
-	s, _, _, _ := newService(t, ModeOpen)
+	s, _, _, clk := newService(t, ModeOpen)
 	var err error
-	for i := range codesPerIPPerHour + 1 {
+	for i := range codesPerIPPerDay + 1 {
 		_, err = s.RequestCode(ctx, "user"+string(rune('a'+i))+"@example.com", "", ip)
 	}
 	if !errors.Is(err, ErrRateLimited) {
-		t.Errorf("request %d from one IP: %v, want ErrRateLimited", codesPerIPPerHour+1, err)
+		t.Errorf("request %d from one IP: %v, want ErrRateLimited", codesPerIPPerDay+1, err)
 	}
 	if _, err := s.RequestCode(ctx, "other@example.com", "", netip.MustParseAddr("198.51.100.1")); err != nil {
 		t.Errorf("another IP was limited: %v", err)
+	}
+	clk.advance(24 * time.Hour)
+	if _, err := s.RequestCode(ctx, "tomorrow@example.com", "", ip); err != nil {
+		t.Errorf("the next day: %v", err)
 	}
 }
 
