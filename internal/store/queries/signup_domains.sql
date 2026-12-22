@@ -8,6 +8,11 @@ ORDER BY d.position;
 -- name: IsSignupDomain :one
 SELECT EXISTS (SELECT 1 FROM signup_domains WHERE domain = $1);
 
+-- Hold the domain until the account or invitation commits. Other sign-ups
+-- can use the same domain concurrently, but removal has to wait.
+-- name: LockSignupDomain :one
+SELECT EXISTS (SELECT 1 FROM signup_domains WHERE domain = $1 FOR KEY SHARE);
+
 -- name: SignupDomainExamples :many
 SELECT domain FROM signup_domains ORDER BY position LIMIT sqlc.arg(max_rows)::int;
 

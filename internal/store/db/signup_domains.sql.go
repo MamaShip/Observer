@@ -117,6 +117,19 @@ func (q *Queries) ListSignupDomains(ctx context.Context) ([]ListSignupDomainsRow
 	return items, nil
 }
 
+const lockSignupDomain = `-- name: LockSignupDomain :one
+SELECT EXISTS (SELECT 1 FROM signup_domains WHERE domain = $1 FOR KEY SHARE)
+`
+
+// Hold the domain until the account or invitation commits. Other sign-ups
+// can use the same domain concurrently, but removal has to wait.
+func (q *Queries) LockSignupDomain(ctx context.Context, domain string) (bool, error) {
+	row := q.db.QueryRow(ctx, lockSignupDomain, domain)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const removeSignupDomain = `-- name: RemoveSignupDomain :execrows
 DELETE FROM signup_domains WHERE domain = $1
 `

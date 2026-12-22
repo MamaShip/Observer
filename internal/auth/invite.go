@@ -122,7 +122,7 @@ func (s *Service) Invite(ctx context.Context, inviterID uuid.UUID, email string,
 			if inviter.FirstLoginAt == nil || s.now().Before(InviteFrom(inviter)) {
 				return ErrInviteTooNew
 			}
-			allowed, err := s.domainAllowed(ctx, q, email)
+			allowed, err := s.domainAllowed(ctx, email, q.LockSignupDomain)
 			if err != nil {
 				return err
 			}

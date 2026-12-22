@@ -180,6 +180,9 @@ type Querier interface {
 	LockEmailBudget(ctx context.Context) error
 	// LockInviteLink serialises sign-ups through one link so its places hold.
 	LockInviteLink(ctx context.Context, id uuid.UUID) (InviteLink, error)
+	// Hold the domain until the account or invitation commits. Other sign-ups
+	// can use the same domain concurrently, but removal has to wait.
+	LockSignupDomain(ctx context.Context, domain string) (bool, error)
 	// LockUser serialises one user's invitations so the monthly count holds.
 	LockUser(ctx context.Context, id uuid.UUID) (User, error)
 	LockUserWatch(ctx context.Context, arg LockUserWatchParams) (Watch, error)

@@ -18,7 +18,7 @@ func TestDomainAllowed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ok, err := s.domainAllowed(ctx, s.q, e)
+		ok, err := s.domainAllowed(ctx, e, s.q.IsSignupDomain)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,6 +146,70 @@ func TestManagedDomains(t *testing.T) {
 	}
 	if got := state("someone@qq.com"); got != SignupDomain {
 		t.Errorf("empty list: %q", got)
+	}
+}
+
+// A removal that has deleted the rows but not committed yet must hold up
+// both ways of creating accounts until the new policy is visible.
+func TestPendingDomainRemoval(t *testing.T) {
+	s, sender, _, clk := newService(t, ModeOpen)
+	s.cfg.ManagedDomains = true
+	member, err := signUp(t, s, sender, "member@gmail.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(InviteMinAge)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := s.RequestCode(ctx, "new@qq.com", "", noIP); err != nil {
+		t.Fatal(err)
+	}
+	_, code := sender.last(t)
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, `DELETE FROM signup_domains WHERE domain IN ('qq.com', '163.com')`); err != nil {
+		t.Fatal(err)
+	}
+	verify, invite := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := s.Verify(ctx, "new@qq.com", code, "", "")
+		verify <- err
+	}()
+	go func() {
+		_, _, err := s.Invite(ctx, member.User.ID, "friend@163.com", 5)
+		invite <- err
+	}()
+	// Wait for both transactions to reach the deleted rows, regardless of
+	// how long the scheduler takes to start them.
+	for {
+		var waiting int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_locks
+			WHERE transactionid = pg_current_xact_id()::xid AND NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting == 2 {
+			break
+		}
+		select {
+		case err := <-verify:
+			t.Fatalf("verification finished during removal: %v", err)
+		case err := <-invite:
+			t.Fatalf("invitation finished during removal: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-verify; !errors.Is(err, ErrInvalidCode) {
+		t.Errorf("verification after removal: %v", err)
+	}
+	if err := <-invite; !errors.Is(err, ErrInviteDomain) {
+		t.Errorf("invitation after removal: %v", err)
 	}
 }
 

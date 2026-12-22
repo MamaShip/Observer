@@ -167,7 +167,7 @@ func (s *Service) signupState(ctx context.Context, email string) (SignupState, e
 	if s.cfg.Mode != ModeOpen {
 		return "", nil
 	}
-	allowed, err := s.domainAllowed(ctx, s.q, email)
+	allowed, err := s.domainAllowed(ctx, email, s.q.IsSignupDomain)
 	if err != nil {
 		return "", err
 	}
@@ -451,21 +451,23 @@ func (s *Service) Verify(ctx context.Context, email, code, link, userAgent strin
 // an address in; otherwise that is ErrInviteLink. Without either way in,
 // the account was removed, or registration closed, after the code was sent.
 func (s *Service) signUp(ctx context.Context, q *db.Queries, email, link string) (db.User, error) {
-	open := s.cfg.Mode == ModeOpen
-	if open {
-		var err error
-		if open, err = s.domainAllowed(ctx, q, email); err != nil {
-			return db.User{}, err
-		}
-	}
+	denied := ErrInvalidCode
 	if link != "" {
 		user, err := s.signUpThroughLink(ctx, q, email, link)
-		if !open || !errors.Is(err, ErrInviteLink) {
+		if !errors.Is(err, ErrInviteLink) {
 			return user, err
 		}
+		denied = err
 	}
-	if !open {
-		return db.User{}, ErrInvalidCode
+	if s.cfg.Mode != ModeOpen {
+		return db.User{}, denied
+	}
+	allowed, err := s.domainAllowed(ctx, email, q.LockSignupDomain)
+	if err != nil {
+		return db.User{}, err
+	}
+	if !allowed {
+		return db.User{}, denied
 	}
 	return q.CreateUser(ctx, email)
 }

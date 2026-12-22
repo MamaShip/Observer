@@ -42,9 +42,10 @@ func emailDomain(email string) string { return email[strings.LastIndex(email, "@
 
 // domainAllowed reports whether a normalized address may sign up without an
 // admin's invitation. Domains match exactly: a subdomain is another provider.
-func (s *Service) domainAllowed(ctx context.Context, q *db.Queries, email string) (bool, error) {
+// Use LockSignupDomain for decisions that create an account or invitation.
+func (s *Service) domainAllowed(ctx context.Context, email string, lookup func(context.Context, string) (bool, error)) (bool, error) {
 	if s.cfg.ManagedDomains {
-		return q.IsSignupDomain(ctx, emailDomain(email))
+		return lookup(ctx, emailDomain(email))
 	}
 	return s.cfg.SignupDomains == nil || slices.Contains(s.cfg.SignupDomains, emailDomain(email)), nil
 }
