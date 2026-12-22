@@ -49,7 +49,7 @@ type Config struct {
 	SignupEmailDomains  []string `env:"SIGNUP_EMAIL_DOMAINS" envSeparator:","`
 	MaxOpenWatches      int      `env:"MAX_OPEN_WATCHES" envDefault:"50"`
 	MaxDailySubmissions int      `env:"MAX_DAILY_SUBMISSIONS" envDefault:"30"`
-	// Invitations each user may send per month in invite mode; 0 means only
+	// Invitations each user may send per month; 0 means only
 	// admins invite. Admins have no limit.
 	MonthlyInviteLimit int `env:"MONTHLY_INVITE_LIMIT" envDefault:"5"`
 

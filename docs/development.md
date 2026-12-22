@@ -11,7 +11,7 @@ make web
 make dev
 ```
 
-`make web` 安装前端依赖并构建网页。`make dev` 启动本地 PostgreSQL（`127.0.0.1:55432`）和 Go 服务。打开 <http://localhost:8080> 即可使用。本地默认开放注册，未配置 SMTP 时可以从运行 `make dev` 的终端复制登录验证码。
+`make web` 安装前端依赖并构建网页。`make dev` 启动本地 PostgreSQL（`127.0.0.1:55432`）和 Go 服务。打开 <http://localhost:8080> 即可使用。本地默认开放注册，不限邮箱域名，未配置 SMTP 时可以从运行 `make dev` 的终端复制登录验证码。
 
 按 Ctrl+C 停止服务，再运行 `make dev-down` 可以停止 PostgreSQL 并保留数据。如果 8080 已被占用，一起调整监听地址、网站地址和快照地址。网站和快照使用不同的主机名。
 

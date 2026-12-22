@@ -35,7 +35,7 @@
    openssl rand -hex 32   # SIGNING_KEY
    chmod 600 .env
    ```
-   在 `.env` 中将 `DOMAIN` 改为你的站点域名，`SERVICE_NAME` 改为你想展示的名称，并清空 `TOOLKIT_URL` 和 `TOOLKIT_NAME`（它们让页脚链接到折光观察者所属的工具集，自己的站点用不上）。选择 `REGISTRATION_MODE=invite`（受邀邮箱才能登录）或 `open`（开放注册）。
+   在 `.env` 中将 `DOMAIN` 改为你的站点域名，`SERVICE_NAME` 改为你想展示的名称，并清空 `TOOLKIT_URL` 和 `TOOLKIT_NAME`（它们让页脚链接到折光观察者所属的工具集，自己的站点用不上）。选择 `REGISTRATION_MODE=invite`（受邀邮箱才能登录）或 `open`（开放注册）。开放注册只接受主流邮箱，用 `SIGNUP_EMAIL_DOMAINS` 可以换成自己的域名列表；这份列表在两种模式下都约束普通用户的邀请，`*` 表示不限。
 
    填写自己的 SMTP 发信配置和已验证的发件地址（`MAIL_FROM`），供站点发送验证码和删除提醒。将 `S3_ENDPOINT`、`S3_REGION`、`S3_BUCKET` 和访问密钥改为自己的 S3 兼容对象存储配置。文章、图片和数据库备份会写入这个存储桶。
 4. **选择镜像。** 默认使用项目发布的 `ghcr.io/mamaship/observer:latest`。如果使用私有镜像，先在服务器上用有读取权限的账号运行 `docker login ghcr.io`。也可以在开发机上运行 `make image`，将自行构建的镜像传到服务器。
@@ -80,6 +80,19 @@ cd web && BASE=https://observer.example.org SESSION=$TOKEN ARTICLE=https://mp.we
 ```
 
 脚本最后会退出登录，这个会话随之失效。
+
+## 开放注册
+
+规则见[设计文档](design.md) §6.1。切换只改配置，已发出的邀请和公共邀请链接继续有效。
+
+1. 确认 `SMTP_*`、`ADMIN_EMAILS` 正常：注册名额用完时会发告警。
+2. 把 `.env` 的 `REGISTRATION_MODE` 改为 `open`，执行 `dc up -d app`。不要同时更换 `SIGNING_KEY`，否则公共邀请链接会失效。
+3. 打开登录页，标题应为「登录或注册」；用一个新邮箱走一遍注册。
+4. 之后一周留意：后台概览的公开注册验证码数与新增账户，Resend 后台的退信率（上限 4%）和投诉率（上限 0.08%），以及抓取拦截率。
+
+**出现滥用时**，把 `REGISTRATION_MODE` 改回 `invite` 并执行 `dc up -d app`。已有账号和邀请不受影响，已注册的账号保留；可疑账号用 `observer admin disable` 停用。
+
+企业、学校等白名单外的邮箱由管理员邀请：后台账户页、`observer admin invite`，或发一个公共邀请链接。某个域名常有人用时，把它加进 `SIGNUP_EMAIL_DOMAINS`（设置后会替换内置列表，要写全）。
 
 ## 发布新版本
 
@@ -147,6 +160,7 @@ dc exec postgres psql -U observer -c "SELECT created_at, subject, body FROM emai
 | 微信频繁拦截，抓取暂停 | 熔断：短时间内多次被拦截，暂停 30 分钟 | 看日志里 `blocked` 的频率；持续出现时调大 `FETCH_MIN_INTERVAL`，参考[设计文档](design.md) §11.3 |
 | 文章连续检查失败 | 同一篇文章连续 6 次出错 | `observer admin articles` 查看，`observer probe` 复现 |
 | 今日邮件用量达到 80% | 接近 Resend 免费档每天 100 封 | 偶发可忽略；经常出现时升级套餐或换服务商 |
+| 今日公开注册名额已用完 | 当天发给新邮箱的验证码达到额度的 30% | 比较正文里的发码数和完成注册数：接近说明是正常增长，可考虑升级 Resend 套餐并调高 `DAILY_EMAIL_LIMIT`；完成很少则可能是滥用，查看 Resend 退信率，必要时[切回邀请制](#开放注册) |
 | 数据库备份失败 | 每日 `pg_dump` 或上传失败 | `dc logs app | grep backup`；手动 `observer admin backup` 复现 |
 | Healthchecks 邮件（如已配置） | 5 分钟一次的心跳停了：app 挂了或任务队列卡住 | `dc ps`、`dc logs app`、`curl .../api/v1/healthz` |
 
@@ -168,7 +182,7 @@ dc exec postgres psql -U observer -c "SELECT created_at, subject, body FROM emai
 
 几点要求：
 
-- **转发必须发送 PROXY protocol 头。** 应用按客户端 IP 限制验证码请求的频率；没有这个头，所有访客都显示为 Docker 网关的地址。nginx 不能按后端分别开关 PROXY 头，所以另一个服务也要能接受它。
+- **转发必须发送 PROXY protocol 头。** 应用按客户端 IP 限制每天的验证码请求次数；没有这个头，所有访客都显示为 Docker 网关的地址。nginx 不能按后端分别开关 PROXY 头，所以另一个服务也要能接受它。
 - **转发不能记录访客 IP**（隐私说明的承诺）。关闭访问日志；nginx 的 `error` 级日志会带上 `client: <IP>`，所以日志级别设为 `crit`。
 - **转发单独作为一个 Compose 项目运行**（下文为 `/opt/edge`），这样在 `/opt/observer` 里执行 `dc down` 或升级时，不会影响另一个服务。
 
