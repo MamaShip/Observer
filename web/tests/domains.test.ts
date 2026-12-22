@@ -43,7 +43,10 @@ beforeEach(() => {
     { domain: 'qq.com', listed: true, registered: 2, pending: 0 },
     { domain: '163.com', listed: true, registered: 0, pending: 0 },
   ]
-  routes = { 'GET /api/v1/admin/signup-domains': () => ({ status: 200, body: { source, items } }) }
+  routes = {
+    'GET /api/v1/auth/session': () => ({ status: 200, body: { user: session.user } }),
+    'GET /api/v1/admin/signup-domains': () => ({ status: 200, body: { source, items } }),
+  }
 })
 
 async function open(view: Component, path: string) {
@@ -134,5 +137,29 @@ describe('accounts page', () => {
     await flushPromises()
     expect(asked).toEqual(['corp.example', null])
     expect(router.currentRoute.value.fullPath).toBe('/admin/users')
+    w.unmount()
+  })
+
+  it('reloads the accounts when navigation changes or clears the domain on the same page', async () => {
+    const asked: (string | null)[] = []
+    routes['GET /api/v1/admin/users'] = (_, url) => {
+      asked.push(url.searchParams.get('domain'))
+      return { status: 200, body: { items: [] } }
+    }
+    const App = (await import('@/App.vue')).default
+    const w = await open(App, '/admin/users?domain=corp.example')
+    await w.get('a[href="/admin/users"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/admin/users')
+    expect(w.text()).not.toContain('只看 corp.example')
+
+    await router.push('/admin/users?domain=qq.com')
+    await flushPromises()
+    expect(w.text()).toContain('只看 qq.com 邮箱的账户')
+    await router.push('/admin/users?domain=163.com')
+    await flushPromises()
+    expect(w.text()).toContain('只看 163.com 邮箱的账户')
+    expect(asked).toEqual(['corp.example', null, 'qq.com', '163.com'])
+    w.unmount()
   })
 })

@@ -14,9 +14,9 @@ const route = useRoute()
 const router = useRouter()
 const invitedBy = ref<AdminUser | null>(null) // show only the accounts this user's invitations created
 // Or only those a public invitation link created (from the links page).
-const inviteLink = ref(typeof route.query.invite_link === 'string' ? route.query.invite_link : '')
+const inviteLink = computed(() => typeof route.query.invite_link === 'string' ? route.query.invite_link : '')
 // Or only those of one mailbox domain (from the domains page).
-const domain = ref(typeof route.query.domain === 'string' ? route.query.domain : '')
+const domain = computed(() => typeof route.query.domain === 'string' ? route.query.domain : '')
 const filter = ref('all')
 const appliedSearch = ref('')
 const inviteOpen = ref(false)
@@ -40,7 +40,10 @@ function load() {
   open.value = null
   return reset()
 }
-watch(filter, load, { immediate: true })
+watch([filter, domain, inviteLink], () => {
+  if (domain.value || inviteLink.value) invitedBy.value = null
+  void load()
+}, { immediate: true })
 
 async function invite() {
   inviting.value = true
@@ -61,24 +64,24 @@ async function invite() {
 
 function showInvitees(u: AdminUser | null) {
   invitedBy.value = u
-  setLink('')
   search.value = ''
-  void load()
+  loadWithLink('')
 }
 
 function showLink(id: string) {
   invitedBy.value = null
-  setLink(id)
   search.value = ''
-  void load()
+  loadWithLink(id)
 }
 
-// setLink keeps the link filter in the address, so the links page can link
-// here, and drops the domain filter, which the domains page sets the same way.
-function setLink(id: string) {
-  inviteLink.value = id
-  domain.value = ''
-  if ((route.query.invite_link ?? '') !== id || route.query.domain) void router.replace({ query: id ? { invite_link: id } : {} })
+// Changing the URL triggers the watcher. Reload directly only when the
+// change is local to the page (e.g. selecting an inviter).
+function loadWithLink(id: string) {
+  if (domain.value || inviteLink.value !== id) {
+    void router.replace({ query: id ? { invite_link: id } : {} })
+  } else {
+    void load()
+  }
 }
 
 const linkFilterNote = computed(() => items.value.find(u => u.invite_link_id === inviteLink.value)?.invite_link_note)
@@ -86,9 +89,8 @@ const linkFilterNote = computed(() => items.value.find(u => u.invite_link_id ===
 function showInviter(u: AdminUser) {
   if (!u.invited_by) return
   invitedBy.value = null
-  setLink('')
   search.value = u.invited_by
-  void load()
+  loadWithLink('')
 }
 
 function toggle(u: AdminUser) {
