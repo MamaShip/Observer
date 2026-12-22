@@ -139,6 +139,13 @@ type Session struct {
 	ExpiresAt  time.Time
 }
 
+type SignupDomain struct {
+	Domain    string
+	Position  *int64
+	AddedBy   *uuid.UUID
+	CreatedAt time.Time
+}
+
 type Snapshot struct {
 	ID            uuid.UUID
 	ArticleID     uuid.UUID

@@ -136,6 +136,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/signup-domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mailbox domains with their accounts */
+        get: operations["admin-list-signup-domains"];
+        put?: never;
+        /**
+         * Let a mailbox domain sign up
+         * @description Takes effect at once. Domains match exactly; subdomains are listed separately.
+         */
+        post: operations["admin-add-signup-domain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/signup-domains/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop new accounts of a mailbox domain
+         * @description Takes effect at once, also for login codes already sent to addresses without an account. Existing accounts and invitations are not affected.
+         */
+        delete: operations["admin-remove-signup-domain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -553,6 +594,10 @@ export interface components {
         AcceptInviteInputBody: {
             /** @description One-time credential from the invitation email */
             token: string;
+        };
+        AddSignupDomainInputBody: {
+            /** @description Such as example.com; a leading @ is ignored */
+            domain: string;
         };
         AdminArticle: {
             account_name?: string;
@@ -1166,6 +1211,37 @@ export interface components {
             /** @description Absent when not logged in */
             user?: components["schemas"]["Me"];
         };
+        SignupDomain: {
+            /**
+             * Format: date-time
+             * @description Absent unless the list is managed here
+             */
+            added_at?: string;
+            /** @description The admin's email; absent for the initial list or once that account is deleted */
+            added_by?: string;
+            domain: string;
+            /** @description Addresses of this domain may sign up by themselves, or be invited by ordinary users */
+            listed: boolean;
+            /**
+             * Format: int64
+             * @description Accounts that never logged in, such as invitations not yet accepted
+             */
+            pending: number;
+            /**
+             * Format: int64
+             * @description Existing accounts that have logged in
+             */
+            registered: number;
+        };
+        SignupDomainsOutputBody: {
+            /** @description Listed domains and others that have accounts, most registered accounts first */
+            items: components["schemas"]["SignupDomain"][];
+            /**
+             * @description managed: admins change the list here; config: SIGNUP_EMAIL_DOMAINS fixes it; any: SIGNUP_EMAIL_DOMAINS allows every domain
+             * @enum {string}
+             */
+            source: "managed" | "config" | "any";
+        };
         Site: {
             /** Format: int64 */
             code_ttl_minutes: number;
@@ -1542,6 +1618,97 @@ export interface operations {
             };
         };
     };
+    "admin-list-signup-domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupDomainsOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "admin-add-signup-domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddSignupDomainInputBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupDomain"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "admin-remove-signup-domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "admin-list-users": {
         parameters: {
             query?: {
@@ -1551,6 +1718,8 @@ export interface operations {
                 invited_by?: string;
                 /** @description Only accounts created through this public invitation link (its id) */
                 invite_link?: string;
+                /** @description Only accounts whose address is at exactly this domain */
+                domain?: string;
                 cursor?: string;
                 limit?: number;
             };

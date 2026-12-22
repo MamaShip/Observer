@@ -68,17 +68,18 @@ func TestLoadErrors(t *testing.T) {
 
 func TestSignupDomains(t *testing.T) {
 	setRequired(t)
-	for value, want := range map[string][]string{
-		"": auth.DefaultSignupDomains, " , ": auth.DefaultSignupDomains, "*": nil,
-		" QQ.com , corp.example.cn,": {"qq.com", "corp.example.cn"},
+	for value, want := range map[string]auth.Config{
+		"": {ManagedDomains: true}, " , ": {ManagedDomains: true}, "*": {},
+		" QQ.com , corp.example.cn,": {SignupDomains: []string{"qq.com", "corp.example.cn"}},
 	} {
 		t.Setenv("SIGNUP_EMAIL_DOMAINS", value)
 		c, err := Load()
 		if err != nil {
 			t.Fatalf("%q: %v", value, err)
 		}
-		if got := c.Auth().SignupDomains; !slices.Equal(got, want) || (got == nil) != (want == nil) {
-			t.Errorf("%q = %v, want %v", value, got, want)
+		if got := c.Auth(); got.ManagedDomains != want.ManagedDomains || !slices.Equal(got.SignupDomains, want.SignupDomains) ||
+			(got.SignupDomains == nil) != (want.SignupDomains == nil) {
+			t.Errorf("%q = %+v, want %+v", value, got, want)
 		}
 	}
 }

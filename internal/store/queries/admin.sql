@@ -93,6 +93,7 @@ WHERE (sqlc.narg(before)::uuid IS NULL OR u.id < sqlc.narg(before)::uuid)
   AND (sqlc.narg(only_id)::uuid IS NULL OR u.id = sqlc.narg(only_id)::uuid)
   AND (sqlc.narg(invited_by)::uuid IS NULL OR i.inviter_id = sqlc.narg(invited_by)::uuid)
   AND (sqlc.narg(invite_link)::uuid IS NULL OR u.invite_link_id = sqlc.narg(invite_link)::uuid)
+  AND (sqlc.narg(domain)::text IS NULL OR lower(split_part(u.email::text, '@', -1)) = sqlc.narg(domain)::text)
   AND (sqlc.narg(search)::text IS NULL OR u.email ILIKE '%' || sqlc.narg(search)::text || '%')
 ORDER BY u.id DESC
 LIMIT sqlc.arg(max_rows)::int;

@@ -92,9 +92,12 @@ type MailSender interface {
 // Config configures the service.
 type Config struct {
 	Mode string
-	// SignupDomains are the mailbox domains that may sign up without an
-	// admin's invitation, in lower case; nil means any. The configuration
-	// always sets it (SIGNUP_EMAIL_DOMAINS).
+	// ManagedDomains: the mailbox domains that may sign up without an
+	// admin's invitation are those in the database (AddDomain), and
+	// SignupDomains is unused.
+	ManagedDomains bool
+	// SignupDomains fixes these domains instead (SIGNUP_EMAIL_DOMAINS), in
+	// lower case; nil means any.
 	SignupDomains []string
 	// LinkKey signs public invitation links (SIGNING_KEY). Without it a
 	// random key is used, and links stop working after a restart.
@@ -155,7 +158,7 @@ type SignupState string
 // Signup states. In the last two only addresses with an account get a code.
 const (
 	SignupOpen   SignupState = "open"
-	SignupDomain SignupState = "domain" // the domain is not in Config.SignupDomains
+	SignupDomain SignupState = "domain" // the domain may not sign up by itself
 	SignupPaused SignupState = "paused" // today's budget for new accounts is used up
 )
 
@@ -164,10 +167,14 @@ func (s *Service) signupState(ctx context.Context, email string) (SignupState, e
 	if s.cfg.Mode != ModeOpen {
 		return "", nil
 	}
-	if !s.domainAllowed(email) {
+	allowed, err := s.domainAllowed(ctx, s.q, email)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
 		return SignupDomain, nil
 	}
-	err := s.sender.CheckCodeBudget(ctx, CodeSignup)
+	err = s.sender.CheckCodeBudget(ctx, CodeSignup)
 	if errors.Is(err, ErrSignupLimit) {
 		return SignupPaused, nil
 	}
@@ -444,7 +451,13 @@ func (s *Service) Verify(ctx context.Context, email, code, link, userAgent strin
 // an address in; otherwise that is ErrInviteLink. Without either way in,
 // the account was removed, or registration closed, after the code was sent.
 func (s *Service) signUp(ctx context.Context, q *db.Queries, email, link string) (db.User, error) {
-	open := s.cfg.Mode == ModeOpen && s.domainAllowed(email)
+	open := s.cfg.Mode == ModeOpen
+	if open {
+		var err error
+		if open, err = s.domainAllowed(ctx, q, email); err != nil {
+			return db.User{}, err
+		}
+	}
 	if link != "" {
 		user, err := s.signUpThroughLink(ctx, q, email, link)
 		if !open || !errors.Is(err, ErrInviteLink) {

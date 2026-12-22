@@ -91,10 +91,13 @@ func sessionCookie(value string, maxAge time.Duration) *http.Cookie {
 
 // codeMessage is what the login page says after a request. It must not depend
 // on whether the address has an account.
-func (h *handlers) codeMessage(signup auth.SignupState) string {
+func (h *handlers) codeMessage(ctx context.Context, signup auth.SignupState) string {
 	switch signup {
 	case auth.SignupDomain:
-		examples, more := h.d.Auth.SignupDomainExamples()
+		examples, more := h.d.Auth.SignupDomainExamples(ctx)
+		if len(examples) == 0 {
+			return "这个邮箱域名暂不支持直接注册，请联系管理员邀请。已有账号会照常收到验证码。"
+		}
 		list := strings.Join(examples, "、")
 		if more {
 			list += " 等"
@@ -146,7 +149,7 @@ func (h *handlers) registerAuth(g huma.API) {
 			return nil, err
 		}
 		out := &codeOutput{Status: http.StatusAccepted}
-		out.Body.Message = h.codeMessage(q.Signup)
+		out.Body.Message = h.codeMessage(ctx, q.Signup)
 		out.Body.Signup = string(q.Signup)
 		out.Body.Remaining, out.Body.ResendAfter = q.Remaining, wait
 		return out, nil

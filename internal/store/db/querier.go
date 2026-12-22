@@ -16,6 +16,8 @@ type Querier interface {
 	// an active one (a user may have submitted two different links of the same
 	// article); DeleteResolvingWatches then removes the leftovers.
 	ActivateResolvingWatches(ctx context.Context, articleID uuid.UUID) (int64, error)
+	// AddSignupDomain affects no row when the domain is already listed.
+	AddSignupDomain(ctx context.Context, arg AddSignupDomainParams) (int64, error)
 	AdminArticleWatchers(ctx context.Context, articleID *uuid.UUID) ([]AdminArticleWatchersRow, error)
 	AdminCheckRuns(ctx context.Context, arg AdminCheckRunsParams) ([]AdminCheckRunsRow, error)
 	AdminCountArticles(ctx context.Context) (int32, error)
@@ -50,6 +52,9 @@ type Querier interface {
 	ConfirmArticleDeleted(ctx context.Context, arg ConfirmArticleDeletedParams) error
 	ConsumeInviteToken(ctx context.Context, arg ConsumeInviteTokenParams) (int64, error)
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (int64, error)
+	// CountAccountsByDomain tells accounts that have logged in from those only
+	// reserved by an invitation.
+	CountAccountsByDomain(ctx context.Context) ([]CountAccountsByDomainRow, error)
 	// CountEmailBudget counts the day's email against the sending limit: sent,
 	// and being sent (queued, sent_at not yet set). Failed messages give their
 	// place back.
@@ -149,6 +154,7 @@ type Querier interface {
 	InsertEmailLog(ctx context.Context, arg InsertEmailLogParams) (uuid.UUID, error)
 	InsertSnapshot(ctx context.Context, arg InsertSnapshotParams) error
 	InsertSnapshotAsset(ctx context.Context, arg InsertSnapshotAssetParams) error
+	IsSignupDomain(ctx context.Context, domain string) (bool, error)
 	LastInviteMail(ctx context.Context, toEmail string) (*time.Time, error)
 	ListArticles(ctx context.Context, maxRows int32) ([]ListArticlesRow, error)
 	ListCaptures(ctx context.Context, articleID uuid.UUID) ([]Capture, error)
@@ -160,6 +166,8 @@ type Querier interface {
 	// account created none and so never counts as accepted.
 	ListInvitesByInviter(ctx context.Context, inviterID *uuid.UUID) ([]ListInvitesByInviterRow, error)
 	ListRecentCheckRuns(ctx context.Context, arg ListRecentCheckRunsParams) ([]ListRecentCheckRunsRow, error)
+	// Mailbox domains that may sign up by themselves (docs/design.md §6.1).
+	ListSignupDomains(ctx context.Context) ([]ListSignupDomainsRow, error)
 	ListSnapshots(ctx context.Context, articleID uuid.UUID) ([]Snapshot, error)
 	ListUserWatches(ctx context.Context, userID uuid.UUID) ([]ListUserWatchesRow, error)
 	// ListWatchesPage pages newest first by id (UUIDv7 ids sort by creation time).
@@ -212,6 +220,7 @@ type Querier interface {
 	ReleaseInviteLinkCode(ctx context.Context, id uuid.UUID) error
 	// ReleaseLoginRequest gives back a claim whose email could not be sent.
 	ReleaseLoginRequest(ctx context.Context, arg ReleaseLoginRequestParams) error
+	RemoveSignupDomain(ctx context.Context, domain string) (int64, error)
 	// RenewWatch makes a watch active until expires_at: an active one is
 	// extended, an expired or stopped one is watched again.
 	RenewWatch(ctx context.Context, arg RenewWatchParams) (Watch, error)
@@ -232,6 +241,7 @@ type Querier interface {
 	SetMonthlyEmailLimit(ctx context.Context, arg SetMonthlyEmailLimitParams) (int64, error)
 	SetUserRole(ctx context.Context, arg SetUserRoleParams) (int64, error)
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) (int64, error)
+	SignupDomainExamples(ctx context.Context, maxRows int32) ([]string, error)
 	Stats(ctx context.Context) (StatsRow, error)
 	StopWatch(ctx context.Context, arg StopWatchParams) (int64, error)
 	SuspectArticleDeleted(ctx context.Context, arg SuspectArticleDeletedParams) error

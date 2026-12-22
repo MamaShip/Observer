@@ -127,6 +127,7 @@ func build(d Deps, all bool) (http.Handler, huma.API) {
 		h.registerMe(g)
 		h.registerInvites(g)
 		h.registerInviteLinks(g)
+		h.registerDomains(g)
 		h.registerWatches(g)
 		h.registerSnapshots(g)
 		h.registerAdmin(g)

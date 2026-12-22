@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -264,6 +265,7 @@ type adminUsersInput struct {
 	Search     string `query:"search" maxLength:"254" doc:"Part of an email address"`
 	InvitedBy  string `query:"invited_by" doc:"Only accounts created by this user's invitations (a user id)"`
 	InviteLink string `query:"invite_link" doc:"Only accounts created through this public invitation link (its id)"`
+	Domain     string `query:"domain" maxLength:"253" doc:"Only accounts whose address is at exactly this domain"`
 	Cursor     string `query:"cursor"`
 	Limit      int    `query:"limit" minimum:"1" maximum:"200" default:"50"`
 }
@@ -446,6 +448,10 @@ func (h *handlers) registerAdmin(g huma.API) {
 		p := db.AdminListUsersParams{MonthStart: notify.MonthStart(time.Now()), MaxRows: int32(in.Limit) + 1}
 		if in.Search != "" {
 			p.Search = &in.Search
+		}
+		if in.Domain != "" {
+			d := strings.ToLower(in.Domain)
+			p.Domain = &d
 		}
 		if in.InvitedBy != "" {
 			id, err := uuid.Parse(in.InvitedBy)

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,6 +53,14 @@ func TestMigrateRoundTrip(t *testing.T) {
 		if !exists(table) {
 			t.Errorf("table %s missing after migrate", table)
 		}
+	}
+	var domains int
+	var first []string
+	if err := pool.QueryRow(ctx, `SELECT count(*), (array_agg(domain ORDER BY position))[1:5] FROM signup_domains`).Scan(&domains, &first); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"qq.com", "163.com", "126.com", "gmail.com", "outlook.com"}; domains != 29 || !slices.Equal(first, want) {
+		t.Errorf("%d signup domains, first %v; want 29, first %v", domains, first, want)
 	}
 	// Second run is a no-op.
 	if err := store.Migrate(ctx, pool, log); err != nil {

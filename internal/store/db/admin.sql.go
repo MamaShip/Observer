@@ -325,9 +325,10 @@ WHERE ($2::uuid IS NULL OR u.id < $2::uuid)
   AND ($3::uuid IS NULL OR u.id = $3::uuid)
   AND ($4::uuid IS NULL OR i.inviter_id = $4::uuid)
   AND ($5::uuid IS NULL OR u.invite_link_id = $5::uuid)
-  AND ($6::text IS NULL OR u.email ILIKE '%' || $6::text || '%')
+  AND ($6::text IS NULL OR lower(split_part(u.email::text, '@', -1)) = $6::text)
+  AND ($7::text IS NULL OR u.email ILIKE '%' || $7::text || '%')
 ORDER BY u.id DESC
-LIMIT $7::int
+LIMIT $8::int
 `
 
 type AdminListUsersParams struct {
@@ -336,6 +337,7 @@ type AdminListUsersParams struct {
 	OnlyID     *uuid.UUID
 	InvitedBy  *uuid.UUID
 	InviteLink *uuid.UUID
+	Domain     *string
 	Search     *string
 	MaxRows    int32
 }
@@ -371,6 +373,7 @@ func (q *Queries) AdminListUsers(ctx context.Context, arg AdminListUsersParams) 
 		arg.OnlyID,
 		arg.InvitedBy,
 		arg.InviteLink,
+		arg.Domain,
 		arg.Search,
 		arg.MaxRows,
 	)

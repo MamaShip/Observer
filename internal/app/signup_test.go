@@ -32,7 +32,7 @@ func TestOpenRegistration(t *testing.T) {
 		DatabaseURL: storetest.EmptyDB(t), DBMaxConns: 8, BlobDir: t.TempDir(),
 		WatchDays: 60, FetchMinInterval: time.Second,
 		BaseURL: "http://" + site, SnapBaseURL: "http://" + snap, SigningKey: strings.Repeat("s", 32),
-		RegistrationMode: auth.ModeInvite, SignupEmailDomains: auth.DefaultSignupDomains, ServiceName: "折光观察者",
+		RegistrationMode: auth.ModeInvite, ManagedSignupDomains: true, ServiceName: "折光观察者",
 		DailyEmailLimit: 10, MonthlyEmailLimit: 20, // 3 for new accounts, 3 for links, 2 for invitations
 		MaxOpenWatches: 50, MaxDailySubmissions: 30, MonthlyInviteLimit: 5, TrustProxyHeaders: true,
 	}
