@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -134,8 +135,8 @@ func TestOpenRegistration(t *testing.T) {
 			t.Errorf("inviting %s: %d %s", email, resp.StatusCode, b)
 		}
 	}
-	refused("friend@qq.com", http.StatusForbidden, "注册满 7 天")
-	if _, err := a.pool.Exec(context.Background(), `UPDATE users SET created_at = created_at - interval '8 days' WHERE email = 'new1@qq.com'`); err != nil {
+	refused("friend@qq.com", http.StatusForbidden, "首次登录满 7 天")
+	if _, err := a.pool.Exec(context.Background(), `UPDATE users SET first_login_at = first_login_at - interval '8 days' WHERE email = 'new1@qq.com'`); err != nil {
 		t.Fatal(err)
 	}
 	refused("friend@corp.example", http.StatusUnprocessableEntity, "联系管理员邀请")
@@ -144,5 +145,54 @@ func TestOpenRegistration(t *testing.T) {
 	fresh.api(http.MethodGet, "/invites", nil, http.StatusOK, &invs)
 	if invs.InviteFrom != nil || invs.UsedThisMonth != 1 {
 		t.Errorf("after a week = %+v", invs)
+	}
+}
+
+// A provider can reject mail even though the local counter has room.
+// Compare the complete HTTP answers and the following request's quota.
+func TestCodeProviderQuota(t *testing.T) {
+	ctx := context.Background()
+	mailer := mail.NewMemory(nil)
+	mailer.FailWith(mail.ErrQuota)
+	cfg := config.Config{
+		DatabaseURL: storetest.EmptyDB(t), DBMaxConns: 4, BlobDir: t.TempDir(), WatchDays: 60, FetchMinInterval: time.Second,
+		BaseURL: "http://" + site, SnapBaseURL: "http://" + snap, RegistrationMode: auth.ModeOpen,
+		SignupEmailDomains: []string{"qq.com"}, DailyEmailLimit: 10,
+	}
+	a, err := New(ctx, cfg, storetest.Logger(), "test", Overrides{Mailer: mailer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.pool.Exec(ctx, `INSERT INTO users (email) VALUES ('member@corp.example'), ('member@qq.com');
+		INSERT INTO email_log (kind, to_email, subject, status, sent_at)
+		SELECT 'signup', 'test@qq.com', 'test', 'sent', now() FROM generate_series(1, 3)`); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(email string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, cfg.BaseURL+api.Prefix+"/auth/code", strings.NewReader(fmt.Sprintf(`{"email":%q}`, email)))
+		req.Header.Set("Content-Type", "application/json")
+		a.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("code request: %d %s", rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	for _, remaining := range []int{1, 0} {
+		for domain, state := range map[string]string{"corp.example": "domain", "qq.com": "paused"} {
+			x, y := ask("member@"+domain), ask("other@"+domain)
+			if x != y || !strings.Contains(x, `"signup":"`+state+`"`) || !strings.Contains(x, fmt.Sprintf(`"remaining":%d`, remaining)) {
+				t.Errorf("provider failure in %s: %s vs %s", state, x, y)
+			}
+		}
+		if _, err := a.pool.Exec(ctx, `UPDATE login_requests SET last_at = last_at - interval '2 minutes'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var failed, codes int
+	if err := a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM email_log WHERE status='failed'), (SELECT count(*) FROM login_codes)`).Scan(&failed, &codes); err != nil || failed != 4 || codes != 0 {
+		t.Errorf("provider errors: %d failures, %d unsent codes, %v", failed, codes, err)
 	}
 }

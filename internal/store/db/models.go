@@ -90,6 +90,7 @@ type Invite struct {
 	TokenHash      []byte
 	TokenExpiresAt *time.Time
 	MailSentAt     *time.Time
+	ViaCli         bool
 }
 
 type InviteLink struct {
@@ -173,6 +174,7 @@ type User struct {
 	LastLoginAt       *time.Time
 	MonthlyEmailLimit *int32
 	InviteLinkID      *uuid.UUID
+	FirstLoginAt      *time.Time
 }
 
 type Watch struct {

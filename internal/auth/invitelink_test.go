@@ -248,7 +248,7 @@ func TestInviteLinkCodeCap(t *testing.T) {
 	l, token := newLink(t, s, 1)
 	capacity := int(linkCodeCap(l.MaxUses))
 
-	// Neither a refused request for an address nor a failed email counts.
+	// A refused request does not count. A transport failure counts like a silent request.
 	if _, err := s.RequestCode(ctx, "a0@example.com", token, noIP); err != nil {
 		t.Fatal(err)
 	}
@@ -256,14 +256,14 @@ func TestInviteLinkCodeCap(t *testing.T) {
 		t.Fatalf("too soon: %v", err)
 	}
 	sender.fail = errors.New("smtp down")
-	if _, err := s.RequestCode(ctx, "a1@example.com", token, noIP); err == nil {
-		t.Fatal("send failure not reported")
+	if _, err := s.RequestCode(ctx, "a1@example.com", token, noIP); err != nil {
+		t.Fatalf("delivery failure disclosed: %v", err)
 	}
 	sender.fail = nil
-	if got, _ := q.GetInviteLink(ctx, l.ID); got.CodesSent != 1 {
+	if got, _ := q.GetInviteLink(ctx, l.ID); got.CodesSent != 2 {
 		t.Fatalf("codes_sent = %d", got.CodesSent)
 	}
-	for i := 1; i < capacity; i++ {
+	for i := 2; i < capacity; i++ {
 		if _, err := s.RequestCode(ctx, "a"+string(rune('a'+i))+"@example.com", token, noIP); err != nil {
 			t.Fatal(i, err)
 		}
@@ -276,7 +276,7 @@ func TestInviteLinkCodeCap(t *testing.T) {
 			t.Errorf("%s past the cap: %v", email, err)
 		}
 	}
-	if sender.count() != capacity {
+	if sender.count() != capacity-1 {
 		t.Errorf("sent %d codes, cap %d", sender.count(), capacity)
 	}
 	got, _ := q.GetInviteLink(ctx, l.ID)

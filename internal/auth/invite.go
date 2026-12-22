@@ -17,16 +17,17 @@ import (
 // InviteLinkTTL starts when the worker prepares the email.
 const InviteLinkTTL = 7 * 24 * time.Hour
 
-// InviteMinAge is how old an account must be to invite others, so that new
-// accounts cannot be opened just to send invitations. Admins are exempt.
+// InviteMinAge is the wait after the first login before a user can invite.
+// Reserving an account does not start the clock. Admins are exempt.
 const InviteMinAge = 7 * 24 * time.Hour
 
-// InviteFrom is when a user may start inviting.
+// InviteFrom is the end of the waiting period, or zero if exempt or
+// the user has never signed in.
 func InviteFrom(u db.User) time.Time {
-	if u.Role == "admin" {
-		return u.CreatedAt
+	if u.Role == "admin" || u.FirstLoginAt == nil {
+		return time.Time{}
 	}
-	return u.CreatedAt.Add(InviteMinAge)
+	return u.FirstLoginAt.Add(InviteMinAge)
 }
 
 // InviteMailArgs contains only a database ID. The worker generates the
@@ -118,7 +119,7 @@ func (s *Service) Invite(ctx context.Context, inviterID uuid.UUID, email string,
 			return err
 		}
 		if inviter.Role != "admin" {
-			if s.now().Before(InviteFrom(inviter)) {
+			if inviter.FirstLoginAt == nil || s.now().Before(InviteFrom(inviter)) {
 				return ErrInviteTooNew
 			}
 			if !s.domainAllowed(email) {
@@ -225,7 +226,8 @@ func (s *Service) InviteFromCLI(ctx context.Context, email string) error {
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if _, err := q.CreateUser(ctx, email); err != nil {
+		u, err := q.ReserveInvitedAccount(ctx, email)
+		if err != nil {
 			return err
 		}
 		prior, err := q.GetInviteByInviter(ctx, db.GetInviteByInviterParams{Email: email})
@@ -235,7 +237,11 @@ func (s *Service) InviteFromCLI(ctx context.Context, email string) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		inv, err := q.CreateInvite(ctx, db.CreateInviteParams{Email: email})
+		params := db.CreateInviteParams{Email: email, ViaCli: true}
+		if u.Created {
+			params.InviteeID = &u.ID
+		}
+		inv, err := q.CreateInvite(ctx, params)
 		if err != nil {
 			return err
 		}
@@ -320,10 +326,7 @@ func (s *Service) AcceptInvite(ctx context.Context, token, userAgent string) (Se
 		if n == 0 {
 			return ErrInviteLink
 		}
-		if err := q.TouchUserLogin(ctx, db.TouchUserLoginParams{ID: u.ID, Now: now}); err != nil {
-			return err
-		}
-		sess, err = s.newSession(ctx, q, u, userAgent)
+		sess, err = s.login(ctx, q, u.ID, userAgent)
 		return err
 	})
 	return sess, err

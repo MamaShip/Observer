@@ -147,10 +147,7 @@ func (s *Service) WechatLogin(ctx context.Context, token, userAgent string) (Ses
 		if u.Status != "active" {
 			return ErrDisabled
 		}
-		if err := q.TouchUserLogin(ctx, db.TouchUserLoginParams{ID: u.ID, Now: s.now()}); err != nil {
-			return err
-		}
-		out, err = s.newSession(ctx, q, u, userAgent)
+		out, err = s.login(ctx, q, u.ID, userAgent)
 		return err
 	})
 	return out, err

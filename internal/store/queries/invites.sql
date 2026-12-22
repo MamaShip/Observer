@@ -16,8 +16,8 @@ WHERE i.inviter_id IS NOT DISTINCT FROM sqlc.narg(inviter_id) AND i.email = sqlc
 ORDER BY i.created_at DESC LIMIT 1;
 
 -- name: CreateInvite :one
-INSERT INTO invites (inviter_id, email, invitee_id)
-VALUES (sqlc.narg(inviter_id), sqlc.arg(email), sqlc.narg(invitee_id))
+INSERT INTO invites (inviter_id, email, invitee_id, via_cli)
+VALUES (sqlc.narg(inviter_id), sqlc.arg(email), sqlc.narg(invitee_id), sqlc.arg(via_cli))
 RETURNING *;
 
 -- ReserveInvitedAccount locks the address through a concurrent invite or revocation.

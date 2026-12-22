@@ -142,7 +142,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email) VALUES ($1)
 ON CONFLICT (email) DO UPDATE SET email = users.email
-RETURNING id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id
+RETURNING id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at
 `
 
 func (q *Queries) CreateUser(ctx context.Context, email string) (User, error) {
@@ -157,6 +157,7 @@ func (q *Queries) CreateUser(ctx context.Context, email string) (User, error) {
 		&i.LastLoginAt,
 		&i.MonthlyEmailLimit,
 		&i.InviteLinkID,
+		&i.FirstLoginAt,
 	)
 	return i, err
 }
@@ -282,7 +283,7 @@ func (q *Queries) GetLoginRequest(ctx context.Context, arg GetLoginRequestParams
 }
 
 const getSession = `-- name: GetSession :one
-SELECT s.id, s.user_id, s.token_hash, s.user_agent, s.created_at, s.last_seen_at, s.expires_at, u.id, u.email, u.role, u.status, u.created_at, u.last_login_at, u.monthly_email_limit, u.invite_link_id
+SELECT s.id, s.user_id, s.token_hash, s.user_agent, s.created_at, s.last_seen_at, s.expires_at, u.id, u.email, u.role, u.status, u.created_at, u.last_login_at, u.monthly_email_limit, u.invite_link_id, u.first_login_at
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = $1 AND s.expires_at > $2::timestamptz
 `
@@ -316,12 +317,13 @@ func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (GetSess
 		&i.User.LastLoginAt,
 		&i.User.MonthlyEmailLimit,
 		&i.User.InviteLinkID,
+		&i.User.FirstLoginAt,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id FROM users WHERE id = $1
+SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -336,12 +338,13 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.LastLoginAt,
 		&i.MonthlyEmailLimit,
 		&i.InviteLinkID,
+		&i.FirstLoginAt,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id FROM users WHERE email = $1
+SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -356,12 +359,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.LastLoginAt,
 		&i.MonthlyEmailLimit,
 		&i.InviteLinkID,
+		&i.FirstLoginAt,
 	)
 	return i, err
 }
 
 const getUserByEmailForUpdate = `-- name: GetUserByEmailForUpdate :one
-SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id FROM users WHERE email = $1 FOR UPDATE
+SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at FROM users WHERE email = $1 FOR UPDATE
 `
 
 // GetUserByEmailForUpdate holds the account while a login completes, so a
@@ -378,6 +382,7 @@ func (q *Queries) GetUserByEmailForUpdate(ctx context.Context, email string) (Us
 		&i.LastLoginAt,
 		&i.MonthlyEmailLimit,
 		&i.InviteLinkID,
+		&i.FirstLoginAt,
 	)
 	return i, err
 }
@@ -465,8 +470,11 @@ func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) erro
 	return err
 }
 
-const touchUserLogin = `-- name: TouchUserLogin :exec
-UPDATE users SET last_login_at = $1::timestamptz WHERE id = $2
+const touchUserLogin = `-- name: TouchUserLogin :one
+UPDATE users SET first_login_at = coalesce(first_login_at, $1::timestamptz),
+                 last_login_at = $1::timestamptz
+WHERE id = $2
+RETURNING id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at
 `
 
 type TouchUserLoginParams struct {
@@ -474,7 +482,19 @@ type TouchUserLoginParams struct {
 	ID  uuid.UUID
 }
 
-func (q *Queries) TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error {
-	_, err := q.db.Exec(ctx, touchUserLogin, arg.Now, arg.ID)
-	return err
+func (q *Queries) TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) (User, error) {
+	row := q.db.QueryRow(ctx, touchUserLogin, arg.Now, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Role,
+		&i.Status,
+		&i.CreatedAt,
+		&i.LastLoginAt,
+		&i.MonthlyEmailLimit,
+		&i.InviteLinkID,
+		&i.FirstLoginAt,
+	)
+	return i, err
 }

@@ -218,6 +218,15 @@ func (n *Notifier) send(ctx context.Context, kind string, userID *uuid.UUID, m m
 	if err := n.q.FinishEmailLog(context.WithoutCancel(ctx), fin); err != nil {
 		n.log.Error("could not record email outcome", "email_log", logID, "err", err)
 	}
+	if sendErr != nil {
+		switch kind {
+		case string(auth.CodeLogin), string(auth.CodeSignup), string(auth.CodeJoin):
+			// The provider's reply is private, including quota errors.
+			// Operators can inspect the failure in email_log.
+			n.log.Error("code delivery failed", "email_log", logID, "provider_limit", errors.Is(sendErr, mail.ErrQuota))
+			return fmt.Errorf("%w: %w", auth.ErrCodeDelivery, sendErr)
+		}
+	}
 	if errors.Is(sendErr, mail.ErrQuota) {
 		return fmt.Errorf("%w: %w", ErrDailyLimit, sendErr)
 	}

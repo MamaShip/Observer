@@ -27,6 +27,7 @@ type Querier interface {
 	// could not be stored, under 100 characters of text, or repeated failed checks.
 	// issue keeps only one kind of problem, by the same rules.
 	AdminListArticles(ctx context.Context, arg AdminListArticlesParams) ([]AdminListArticlesRow, error)
+	// Only personal invitations have an inviter to display (possibly deleted).
 	AdminListUsers(ctx context.Context, arg AdminListUsersParams) ([]AdminListUsersRow, error)
 	// Queries for the admin console (docs/design.md §10.1). Months and days are counted
 	// in Beijing time; the caller passes the boundaries.
@@ -235,7 +236,7 @@ type Querier interface {
 	StopWatch(ctx context.Context, arg StopWatchParams) (int64, error)
 	SuspectArticleDeleted(ctx context.Context, arg SuspectArticleDeletedParams) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
-	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) error
+	TouchUserLogin(ctx context.Context, arg TouchUserLoginParams) (User, error)
 	UpsertUserByEmail(ctx context.Context, email string) (User, error)
 	UseInviteLink(ctx context.Context, id uuid.UUID) error
 	// UseWechatToken marks an unused, unexpired token as used and returns it.

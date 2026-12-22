@@ -199,3 +199,43 @@ func TestSchemaDefaultsAndStats(t *testing.T) {
 		t.Fatalf("stats = %+v", s)
 	}
 }
+
+func TestMigrateFirstLogin(t *testing.T) {
+	ctx := context.Background()
+	pool, err := store.Open(ctx, storetest.EmptyDB(t), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	p, closeDB, err := store.Migrations(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.UpTo(ctx, 16); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO users (email, created_at, last_login_at) VALUES
+		('returning@example.com', now() - interval '9 days', now()),
+		('pending@example.com', now(), NULL);
+		INSERT INTO invites (email) VALUES ('returning@example.com'), ('pending@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(ctx, 17); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := pool.QueryRow(ctx, `SELECT bool_and(CASE WHEN u.last_login_at IS NULL THEN
+			u.first_login_at IS NULL AND i.via_cli AND i.invitee_id IS NOT DISTINCT FROM u.id
+		ELSE u.first_login_at IS NOT DISTINCT FROM u.created_at AND i.invitee_id IS NULL END)
+		FROM users u JOIN invites i ON i.email = u.email`).Scan(&ok); err != nil || !ok {
+		t.Errorf("incorrect historical logins or invitation origins: %v", err)
+	}
+	if _, err := p.DownTo(ctx, 16); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM invites WHERE invitee_id IS NULL`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("after rollback: %d unlinked invitations, %v", n, err)
+	}
+}

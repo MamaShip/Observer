@@ -199,7 +199,7 @@ export interface paths {
         put?: never;
         /**
          * Email a login code
-         * @description Each email can request 2 codes a day (Beijing time), 60 seconds apart. Answers the same way whether or not the address has an account.
+         * @description Each email can request 2 codes a day (Beijing time), 60 seconds apart. The same response is returned regardless of account status or SMTP delivery. A 202 counts as a request even if delivery fails.
          */
         post: operations["request-login-code"];
         delete?: never;
@@ -317,7 +317,7 @@ export interface paths {
         put?: never;
         /**
          * Invite an email address
-         * @description Queues a one-time email link for first-time registration. Every invitation counts toward the monthly allowance, except repeating one of your own. Accounts under a week old cannot invite (403), and only admins can invite addresses whose domain may not sign up by itself (422).
+         * @description Queues a one-time email link for first-time registration. Every invitation counts toward the monthly allowance, except repeating one of your own. Non-admins must wait a week after first login to invite (403). Only admins can invite addresses whose domain may not sign up by itself (422).
          */
         post: operations["create-invite"];
         delete?: never;
@@ -1047,11 +1047,11 @@ export interface components {
             status: "pending" | "accepted";
         };
         Invitations: {
-            /** @description False when invitations are only for admins */
+            /** @description False when invitations are only for admins or the user has never signed in */
             can_invite: boolean;
             /**
              * Format: date-time
-             * @description Present while the account is too new to invite: when it may start
+             * @description When the user may start inviting, during the wait after first login
              */
             invite_from?: string;
             /** @description Newest first, at most 100 */

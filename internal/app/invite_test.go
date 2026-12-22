@@ -46,8 +46,8 @@ func TestInvitations(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx, ln) }()
 
-	if _, err := a.pool.Exec(ctx, `INSERT INTO users (email, role, created_at) VALUES
-		('alice@example.com', 'user', now() - interval '8 days'), ('member@example.com', 'user', now()), ('ops@example.com', 'admin', now())`); err != nil {
+	if _, err := a.pool.Exec(ctx, `INSERT INTO users (email, role, first_login_at) VALUES
+		('alice@example.com', 'user', now() - interval '8 days'), ('member@example.com', 'user', NULL), ('ops@example.com', 'admin', NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	alice := &client{t: t, addr: ln.Addr().String()}

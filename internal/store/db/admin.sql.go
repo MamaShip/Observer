@@ -317,7 +317,7 @@ SELECT u.id, u.email, u.role, u.status, u.created_at, u.last_login_at, u.monthly
   coalesce(il.note, '')::text AS invite_link_note,
   il.created_at AS invite_link_created_at
 FROM users u
-LEFT JOIN invites i ON i.invitee_id = u.id
+LEFT JOIN invites i ON i.invitee_id = u.id AND NOT i.via_cli
 LEFT JOIN users inv ON inv.id = i.inviter_id
 LEFT JOIN wechat_bindings wb ON wb.user_id = u.id
 LEFT JOIN invite_links il ON il.id = u.invite_link_id
@@ -363,6 +363,7 @@ type AdminListUsersRow struct {
 	InviteLinkCreatedAt *time.Time
 }
 
+// Only personal invitations have an inviter to display (possibly deleted).
 func (q *Queries) AdminListUsers(ctx context.Context, arg AdminListUsersParams) ([]AdminListUsersRow, error) {
 	rows, err := q.db.Query(ctx, adminListUsers,
 		arg.MonthStart,

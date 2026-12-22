@@ -109,7 +109,7 @@ describe('inviting from the settings page', () => {
     routes['GET /api/v1/invites'] = () => ({ status: 200, body: invitations({ used_this_month: 0, invite_from: '2026-11-27T08:30:00+08:00' }) })
     const w = await mountSettings()
     expect(w.text()).toContain('邀请朋友')
-    expect(w.text()).toContain('注册满 7 天')
+    expect(w.text()).toContain('首次登录满 7 天')
     expect(w.text()).toContain('2026-11-27')
     expect(w.find('.invite-form').exists()).toBe(false)
   })

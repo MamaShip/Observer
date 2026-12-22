@@ -40,7 +40,7 @@ WHERE (status = 'sent' AND sent_at >= sqlc.arg(since)::timestamptz)
 -- time: without any invitation, and logged in.
 -- name: CountOpenSignups :one
 SELECT count(*)::int FROM users u
-WHERE u.created_at >= sqlc.arg(since)::timestamptz AND u.last_login_at IS NOT NULL AND u.invite_link_id IS NULL
+WHERE u.first_login_at >= sqlc.arg(since)::timestamptz AND u.invite_link_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.invitee_id = u.id);
 
 -- name: InsertEmailLog :one

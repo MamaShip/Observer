@@ -76,6 +76,10 @@ const (
 // CodeSignup is used up; other email still goes out.
 var ErrSignupLimit = errors.New("daily email budget for new accounts reached")
 
+// ErrCodeDelivery marks a transport failure after the local budget check.
+// Only actual deliveries can fail this way, so it must stay private.
+var ErrCodeDelivery = errors.New("code delivery failed")
+
 // MailSender delivers credentials to their intended mailbox.
 type MailSender interface {
 	SendCode(ctx context.Context, kind CodeKind, to, code string, userID *uuid.UUID, valid time.Duration) error
@@ -185,9 +189,9 @@ func today(t time.Time) time.Time {
 // sends nothing still fails like the others when today's email budget is
 // used up.
 //
-// What a request counts and the code it makes are written together, and
-// given back together when the email cannot be sent: nothing is used up by
-// an error, and the address's previous code stays its latest.
+// A local budget refusal gives back the claims and the code. A transport
+// failure counts like a silent request, including on retries. Only the
+// unsent code is removed so the previous code stays usable.
 //
 // In open mode an address without an account receives a code too, from the
 // budget for new accounts, if its domain may sign up; CodeQuota.Signup tells
@@ -326,17 +330,21 @@ func (s *Service) RequestCode(ctx context.Context, email, link string, ip netip.
 		if err == nil {
 			return quota, nil
 		}
-		if send != CodeSignup || !errors.Is(err, ErrSignupLimit) {
-			// Not the user's fault: give the attempt back.
+		switch {
+		case errors.Is(err, ErrCodeDelivery):
+			// A refund would reveal the failure via the next request's
+			// remaining count or the invitation link's cap.
+			skip = "delivery failed"
+		case send == CodeSignup && errors.Is(err, ErrSignupLimit):
+			// Another request took the last place while we were sending.
+			quota.Signup, skip = SignupPaused, "no new account: "+string(SignupPaused)
+		default:
 			s.giveBack(ctx, log, mailbox, day, inviteLink, &codeID)
 			return CodeQuota{}, err
 		}
-		// Another request took the budget's last place meanwhile: answer
-		// as if it had been used up from the start.
 		if err := s.q.DeleteLoginCode(context.WithoutCancel(ctx), codeID); err != nil {
 			log.Error("could not delete an unsent login code", "err", err)
 		}
-		quota.Signup, skip = SignupPaused, "no new account: "+string(SignupPaused)
 	}
 	// Answer as if an email were sent, including when none could be.
 	if err := s.sender.CheckCodeBudget(ctx, kind); err != nil {
@@ -423,10 +431,7 @@ func (s *Service) Verify(ctx context.Context, email, code, link, userAgent strin
 		if user.Status != "active" {
 			return ErrDisabled
 		}
-		if err := q.TouchUserLogin(ctx, db.TouchUserLoginParams{ID: user.ID, Now: now}); err != nil {
-			return err
-		}
-		out, err = s.newSession(ctx, q, user, userAgent)
+		out, err = s.login(ctx, q, user.ID, userAgent)
 		return err
 	})
 	return out, err
@@ -450,6 +455,16 @@ func (s *Service) signUp(ctx context.Context, q *db.Queries, email, link string)
 		return db.User{}, ErrInvalidCode
 	}
 	return q.CreateUser(ctx, email)
+}
+
+// login records the first and latest successful login in the session's
+// transaction. Operator-issued sessions do not establish mailbox ownership.
+func (s *Service) login(ctx context.Context, q *db.Queries, id uuid.UUID, userAgent string) (Session, error) {
+	user, err := q.TouchUserLogin(ctx, db.TouchUserLoginParams{ID: id, Now: s.now()})
+	if err != nil {
+		return Session{}, err
+	}
+	return s.newSession(ctx, q, user, userAgent)
 }
 
 // IssueSession starts a session for an active user without a login code.

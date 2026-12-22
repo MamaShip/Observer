@@ -133,7 +133,7 @@ func TestInviteRules(t *testing.T) {
 	}
 	joined := func(at time.Time) {
 		t.Helper()
-		if _, err := s.pool.Exec(ctx, `UPDATE users SET created_at = $1 WHERE id = $2`, at, alice.ID); err != nil {
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET first_login_at = $1, last_login_at = $1 WHERE id = $2`, at, alice.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,5 +180,34 @@ func TestInviteRules(t *testing.T) {
 	}
 	if _, _, err := s.Invite(ctx, alice.ID, "stranger@corp.example", 0); err != nil {
 		t.Errorf("admin: %v", err)
+	}
+}
+
+func TestFailedDeliveryMatchesSilentRequest(t *testing.T) {
+	ctx := context.Background()
+	s, sender, q, clk := newService(t, ModeInvite)
+	if _, err := q.CreateUser(ctx, "member@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	const member = "member@example.com"
+	const other = "other@example.com"
+	askBoth := func(want CodeQuota, wantErr error) {
+		t.Helper()
+		for _, email := range []string{member, other} {
+			got, err := s.RequestCode(ctx, email, "", noIP)
+			if got != want || !errors.Is(err, wantErr) {
+				t.Errorf("got %+v, %v; want %+v, %v", got, err, want, wantErr)
+			}
+		}
+	}
+	askBoth(CodeQuota{Remaining: 1, ResendIn: ResendAfter}, nil)
+	_, previous := sender.last(t)
+	clk.advance(ResendAfter)
+	sender.fail = errors.New("temporary SMTP failure")
+	askBoth(CodeQuota{}, nil)
+	clk.advance(ResendAfter)
+	askBoth(CodeQuota{}, ErrTryTomorrow)
+	if _, err := s.Verify(ctx, member, previous, "", ""); err != nil {
+		t.Fatalf("previous code after delivery failure: %v", err)
 	}
 }

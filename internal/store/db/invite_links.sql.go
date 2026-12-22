@@ -74,7 +74,7 @@ func (q *Queries) CreateInviteLink(ctx context.Context, arg CreateInviteLinkPara
 const createUserFromLink = `-- name: CreateUserFromLink :one
 INSERT INTO users (email, invite_link_id) VALUES ($1, $2)
 ON CONFLICT (email) DO NOTHING
-RETURNING id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id
+RETURNING id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at
 `
 
 type CreateUserFromLinkParams struct {
@@ -96,6 +96,7 @@ func (q *Queries) CreateUserFromLink(ctx context.Context, arg CreateUserFromLink
 		&i.LastLoginAt,
 		&i.MonthlyEmailLimit,
 		&i.InviteLinkID,
+		&i.FirstLoginAt,
 	)
 	return i, err
 }

@@ -155,7 +155,7 @@ async function deleteAccount() {
       <h2 class="zg-panel__title">账号信息</h2>
       <div>
         <div class="zg-setrow"><span class="zg-setrow__label">邮箱<span class="zg-setrow__sub">接收验证码和删除提醒</span></span><span class="zg-setrow__value">{{ session.user.email }}</span></div>
-        <div class="zg-setrow"><span class="zg-setrow__label">注册时间</span><span class="zg-setrow__value">{{ formatDate(session.user.created_at) }}</span></div>
+        <div class="zg-setrow"><span class="zg-setrow__label">账号创建时间</span><span class="zg-setrow__value">{{ formatDate(session.user.created_at) }}</span></div>
       </div>
     </section>
     <section class="zg-shard zg-panel">
@@ -194,7 +194,7 @@ async function deleteAccount() {
       <p class="muted small">
         填写朋友的邮箱，我们会发送邀请邮件。对方点击邮件中的链接即可注册并登录。
       </p>
-      <p v-if="invites.invite_from" class="notice notice-info">新账号注册满 7 天后可以邀请朋友，你从 {{ formatDateTime(invites.invite_from) }} 起可以邀请。</p>
+      <p v-if="invites.invite_from" class="notice notice-info">首次登录满 7 天后可以邀请朋友。你从 <time :datetime="invites.invite_from">{{ formatDateTime(invites.invite_from) }}</time> 起可以邀请。</p>
       <form v-else class="zg-field invite-form" @submit.prevent="invite">
         <label for="invite-email" class="zg-field__label">朋友的邮箱</label>
         <div class="zg-field__row">
@@ -251,6 +251,7 @@ async function deleteAccount() {
   </div>
 </template>
 <style scoped>
+.notice time { white-space: nowrap; }
 .invite-form { max-width: none; }
 .invite-head { margin: 0; padding-bottom: var(--space-2); border-bottom: var(--border-hair) solid var(--line-100); font: 500 12px/18px var(--font-sans); color: var(--ink-300); }
 .invite-head + .zg-setrow { padding-top: var(--space-3); }

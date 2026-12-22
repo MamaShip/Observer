@@ -120,7 +120,7 @@ func (h *handlers) registerAuth(g huma.API) {
 		OperationID: "request-login-code", Method: http.MethodPost, Path: "/auth/code",
 		Summary: "Email a login code", Tags: []string{"auth"}, DefaultStatus: http.StatusAccepted,
 		Description: fmt.Sprintf("Each email can request %d codes a day (Beijing time), %d seconds apart. "+
-			"Answers the same way whether or not the address has an account.", auth.CodesPerDay, int(auth.ResendAfter.Seconds())),
+			"The same response is returned regardless of account status or SMTP delivery. A 202 counts as a request even if delivery fails.", auth.CodesPerDay, int(auth.ResendAfter.Seconds())),
 	}, func(ctx context.Context, in *codeInput) (*codeOutput, error) {
 		q, err := h.d.Auth.RequestCode(ctx, in.Body.Email, in.Body.InviteToken, clientIP(ctx))
 		wait := int(math.Ceil(q.ResendIn.Seconds()))

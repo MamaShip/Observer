@@ -45,16 +45,16 @@ func TestMailboxKey(t *testing.T) {
 	}
 }
 
-// Aliases of one mailbox share its codes for the day, and a failed send is
-// given back whichever alias asked.
+// Aliases share the daily limit. A local refusal gives the claim back
+// whichever alias asked.
 func TestAliasesShareDailyLimit(t *testing.T) {
 	ctx := context.Background()
 	s, sender, _, clk := newService(t, ModeOpen)
-	sender.fail = errors.New("smtp down")
+	sender.budgetFail = errors.New("daily budget")
 	if _, err := s.RequestCode(ctx, "someone+0@gmail.com", "", ip); err == nil {
-		t.Fatal("send failure not reported")
+		t.Fatal("budget refusal not reported")
 	}
-	sender.fail = nil
+	sender.budgetFail = nil
 	clk.advance(ResendAfter)
 	if q, err := s.RequestCode(ctx, "some.one+1@gmail.com", "", ip); err != nil || q.Remaining != 1 {
 		t.Fatalf("first alias: %+v, %v", q, err)

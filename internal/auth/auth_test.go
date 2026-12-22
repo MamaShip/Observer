@@ -38,7 +38,7 @@ func (f *fakeSender) SendCode(_ context.Context, kind CodeKind, to, code string,
 		return err
 	}
 	if f.fail != nil {
-		return f.fail
+		return errors.Join(ErrCodeDelivery, f.fail)
 	}
 	if valid != CodeTTL {
 		panic("unexpected validity")
@@ -101,10 +101,6 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newService(t *testing.T, mode string) (*Service, *fakeSender, *db.Queries, *clock) {
 	pool, _ := storetest.NewPool(t)
-	// Accounts are old enough to invite others unless a test says otherwise.
-	if _, err := pool.Exec(context.Background(), `ALTER TABLE users ALTER COLUMN created_at SET DEFAULT '2026-01-01'`); err != nil {
-		t.Fatal(err)
-	}
 	sender := &fakeSender{}
 	s := New(pool, sender, Config{Mode: mode}, storetest.Logger())
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
@@ -320,17 +316,6 @@ func TestDailyLimit(t *testing.T) {
 	}
 	if sender.count() != CodesPerDay {
 		t.Fatalf("sent %d codes", sender.count())
-	}
-
-	// A failed send does not count.
-	sender.fail = errors.New("smtp down")
-	if _, err := s.RequestCode(ctx, "b@example.com", "", ip); err == nil {
-		t.Fatal("send failure not reported")
-	}
-	sender.fail = nil
-	clk.advance(ResendAfter)
-	if q, err := s.RequestCode(ctx, "b@example.com", "", ip); err != nil || q.Remaining != 1 {
-		t.Fatalf("after a failed send: %+v, %v", q, err)
 	}
 
 	// The day turns at midnight Beijing time (16:00 UTC).

@@ -260,8 +260,8 @@ func TestSignupCodeBudget(t *testing.T) {
 	e := newEnv(t, 20) // 6 for new accounts, 6 for links, 4 for invitations
 	e.n.mailer = slowMailer{e.mailer}
 	// One account came of the codes; the invited one does not count.
-	if _, err := e.pool.Exec(e.ctx, `WITH u AS (INSERT INTO users (email, last_login_at) VALUES ('a@example.com', now()), ('b@example.com', now()),
-		('c@example.com', NULL) RETURNING id, email) INSERT INTO invites (email, invitee_id) SELECT email, id FROM u WHERE email = 'b@example.com'`); err != nil {
+	if _, err := e.pool.Exec(e.ctx, `WITH u AS (INSERT INTO users (email, first_login_at, last_login_at) VALUES
+		('a@example.com', now(), now()), ('b@example.com', now(), now()), ('c@example.com', NULL, NULL) RETURNING id, email) INSERT INTO invites (email, invitee_id) SELECT email, id FROM u WHERE email = 'b@example.com'`); err != nil {
 		t.Fatal(err)
 	}
 	errs := make([]error, 12)

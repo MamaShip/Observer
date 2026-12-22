@@ -52,19 +52,25 @@ func (q *Queries) CountInvitesSince(ctx context.Context, arg CountInvitesSincePa
 }
 
 const createInvite = `-- name: CreateInvite :one
-INSERT INTO invites (inviter_id, email, invitee_id)
-VALUES ($1, $2, $3)
-RETURNING id, inviter_id, email, invitee_id, created_at, mail_queued, token_hash, token_expires_at, mail_sent_at
+INSERT INTO invites (inviter_id, email, invitee_id, via_cli)
+VALUES ($1, $2, $3, $4)
+RETURNING id, inviter_id, email, invitee_id, created_at, mail_queued, token_hash, token_expires_at, mail_sent_at, via_cli
 `
 
 type CreateInviteParams struct {
 	InviterID *uuid.UUID
 	Email     string
 	InviteeID *uuid.UUID
+	ViaCli    bool
 }
 
 func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Invite, error) {
-	row := q.db.QueryRow(ctx, createInvite, arg.InviterID, arg.Email, arg.InviteeID)
+	row := q.db.QueryRow(ctx, createInvite,
+		arg.InviterID,
+		arg.Email,
+		arg.InviteeID,
+		arg.ViaCli,
+	)
 	var i Invite
 	err := row.Scan(
 		&i.ID,
@@ -76,6 +82,7 @@ func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Inv
 		&i.TokenHash,
 		&i.TokenExpiresAt,
 		&i.MailSentAt,
+		&i.ViaCli,
 	)
 	return i, err
 }
@@ -120,7 +127,7 @@ func (q *Queries) ForgetInvites(ctx context.Context, arg ForgetInvitesParams) er
 }
 
 const getInviteByInviter = `-- name: GetInviteByInviter :one
-SELECT i.id, i.inviter_id, i.email, i.invitee_id, i.created_at, i.mail_queued, i.token_hash, i.token_expires_at, i.mail_sent_at, (u.last_login_at IS NOT NULL)::bool AS accepted
+SELECT i.id, i.inviter_id, i.email, i.invitee_id, i.created_at, i.mail_queued, i.token_hash, i.token_expires_at, i.mail_sent_at, i.via_cli, (u.last_login_at IS NOT NULL)::bool AS accepted
 FROM invites i LEFT JOIN users u ON u.id = i.invitee_id
 WHERE i.inviter_id IS NOT DISTINCT FROM $1 AND i.email = $2
 ORDER BY i.created_at DESC LIMIT 1
@@ -149,6 +156,7 @@ func (q *Queries) GetInviteByInviter(ctx context.Context, arg GetInviteByInviter
 		&i.Invite.TokenHash,
 		&i.Invite.TokenExpiresAt,
 		&i.Invite.MailSentAt,
+		&i.Invite.ViaCli,
 		&i.Accepted,
 	)
 	return i, err
@@ -171,7 +179,7 @@ func (q *Queries) GetInviteByToken(ctx context.Context, tokenHash []byte) (GetIn
 }
 
 const getInviteForUpdate = `-- name: GetInviteForUpdate :one
-SELECT id, inviter_id, email, invitee_id, created_at, mail_queued, token_hash, token_expires_at, mail_sent_at FROM invites WHERE id = $1 AND inviter_id = $2 FOR UPDATE
+SELECT id, inviter_id, email, invitee_id, created_at, mail_queued, token_hash, token_expires_at, mail_sent_at, via_cli FROM invites WHERE id = $1 AND inviter_id = $2 FOR UPDATE
 `
 
 type GetInviteForUpdateParams struct {
@@ -192,6 +200,7 @@ func (q *Queries) GetInviteForUpdate(ctx context.Context, arg GetInviteForUpdate
 		&i.TokenHash,
 		&i.TokenExpiresAt,
 		&i.MailSentAt,
+		&i.ViaCli,
 	)
 	return i, err
 }
@@ -266,7 +275,7 @@ func (q *Queries) ListInvitesByInviter(ctx context.Context, inviterID *uuid.UUID
 }
 
 const lockUser = `-- name: LockUser :one
-SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id FROM users WHERE id = $1 FOR UPDATE
+SELECT id, email, role, status, created_at, last_login_at, monthly_email_limit, invite_link_id, first_login_at FROM users WHERE id = $1 FOR UPDATE
 `
 
 // LockUser serialises one user's invitations so the monthly count holds.
@@ -282,6 +291,7 @@ func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.LastLoginAt,
 		&i.MonthlyEmailLimit,
 		&i.InviteLinkID,
+		&i.FirstLoginAt,
 	)
 	return i, err
 }

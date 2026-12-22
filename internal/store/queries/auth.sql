@@ -56,8 +56,11 @@ INSERT INTO users (email) VALUES ($1)
 ON CONFLICT (email) DO UPDATE SET email = users.email
 RETURNING *;
 
--- name: TouchUserLogin :exec
-UPDATE users SET last_login_at = sqlc.arg(now)::timestamptz WHERE id = sqlc.arg(id);
+-- name: TouchUserLogin :one
+UPDATE users SET first_login_at = coalesce(first_login_at, sqlc.arg(now)::timestamptz),
+                 last_login_at = sqlc.arg(now)::timestamptz
+WHERE id = sqlc.arg(id)
+RETURNING *;
 
 -- name: SetUserStatus :execrows
 UPDATE users SET status = sqlc.arg(status) WHERE email = sqlc.arg(email);

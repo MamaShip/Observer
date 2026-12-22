@@ -20,13 +20,24 @@ func TestMonthStart(t *testing.T) {
 	}
 }
 
-func TestInvite(t *testing.T) {
+func createInviter(t *testing.T, s *Service, email string) db.User {
+	t.Helper()
 	ctx := context.Background()
-	s, sender, q, clk := newService(t, ModeInvite)
-	alice, err := q.CreateUser(ctx, "alice@example.com")
+	u, err := s.q.CreateUser(ctx, email)
 	if err != nil {
 		t.Fatal(err)
 	}
+	u, err = s.q.TouchUserLogin(ctx, db.TouchUserLoginParams{ID: u.ID, Now: s.now().Add(-InviteMinAge)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestInvite(t *testing.T) {
+	ctx := context.Background()
+	s, sender, q, clk := newService(t, ModeInvite)
+	alice := createInviter(t, s, "alice@example.com")
 	if _, err := q.CreateUser(ctx, "member@example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +105,7 @@ func TestInvite(t *testing.T) {
 func TestInvitesForgottenWithAccounts(t *testing.T) {
 	ctx := context.Background()
 	s, _, q, _ := newService(t, ModeInvite)
-	alice, _ := q.CreateUser(ctx, "alice@example.com")
+	alice := createInviter(t, s, "alice@example.com")
 	if _, err := q.CreateUser(ctx, "member@example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,29 +146,97 @@ func TestInvitesForgottenWithAccounts(t *testing.T) {
 
 func TestInviteFromCLI(t *testing.T) {
 	ctx := context.Background()
-	s, _, q, _ := newService(t, ModeInvite)
+	s, sender, q, clk := newService(t, ModeOpen)
 	for range 2 {
 		if err := s.InviteFromCLI(ctx, "New@Example.com"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	inv, err := q.GetInviteByInviter(ctx, db.GetInviteByInviterParams{Email: "new@example.com"})
-	if err != nil || !inv.Invite.MailQueued || inv.Invite.InviteeID != nil {
+	if err != nil || !inv.Invite.MailQueued || !inv.Invite.ViaCli || inv.Invite.InviteeID == nil {
 		t.Fatalf("operator invitation: %+v, %v", inv, err)
 	}
 	var jobs int
 	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='email_invite'").Scan(&jobs); err != nil || jobs != 1 {
 		t.Fatalf("queued %d jobs: %v", jobs, err)
 	}
+
+	issued, err := s.IssueSession(ctx, "new@example.com", "smoke")
+	if err != nil || issued.User.FirstLoginAt != nil {
+		t.Fatalf("operator session started the waiting period: %v", err)
+	}
+	if _, _, err := s.Invite(ctx, issued.User.ID, "other@example.com", 5); !errors.Is(err, ErrInviteTooNew) {
+		t.Fatalf("inviting before first login: %v", err)
+	}
+	guest, err := signUp(t, s, sender, "new@example.com", "")
+	if err != nil || *inv.Invite.InviteeID != guest.User.ID {
+		t.Fatalf("CLI account not linked: %v", err)
+	}
+	rows, err := q.AdminListUsers(ctx, db.AdminListUsersParams{OnlyID: &guest.User.ID, MaxRows: 1})
+	if err != nil || len(rows) != 1 || rows[0].Invited {
+		t.Fatalf("CLI invitation shown as a deleted inviter: %v", err)
+	}
+	if n, err := q.CountOpenSignups(ctx, clk.now()); err != nil || n != 0 {
+		t.Fatalf("CLI registrations counted as open: %d, %v", n, err)
+	}
+	// Inviting an existing account must not change its origin.
+	if _, err := signUp(t, s, sender, "open@example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InviteFromCLI(ctx, "open@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := q.CountOpenSignups(ctx, clk.now()); err != nil || n != 1 {
+		t.Fatalf("open registrations after CLI invitation: %d, %v", n, err)
+	}
+}
+
+func TestInviteAgeStartsAtFirstLogin(t *testing.T) {
+	ctx := context.Background()
+	s, sender, q, clk := newService(t, ModeInvite)
+	owner := createInviter(t, s, "owner@example.com")
+	for _, email := range []string{"link@example.com", "code@example.com"} {
+		inv, _, err := s.Invite(ctx, owner.ID, email, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET created_at = $1 WHERE email = $2`, clk.now().Add(-2*InviteMinAge), email); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeliverInvite(ctx, inv.ID); err != nil {
+			t.Fatal(err)
+		}
+		first := clk.now()
+		var sess Session
+		if email == "link@example.com" {
+			sess, err = s.AcceptInvite(ctx, sender.inviteToken, "")
+		} else {
+			sess, err = signUp(t, s, sender, email, "")
+		}
+		if err != nil || !InviteFrom(sess.User).Equal(first.Add(InviteMinAge)) {
+			t.Fatalf("first login for %s: invite from %v, %v", email, InviteFrom(sess.User), err)
+		}
+		if _, _, err := s.Invite(ctx, sess.User.ID, "friend@example.com", 5); !errors.Is(err, ErrInviteTooNew) {
+			t.Fatalf("inviting immediately: %v", err)
+		}
+		clk.advance(InviteMinAge)
+		if _, err := signUp(t, s, sender, email, ""); err != nil {
+			t.Fatal(err)
+		}
+		u, err := q.GetUser(ctx, sess.User.ID)
+		if err != nil || u.FirstLoginAt == nil || !u.FirstLoginAt.Equal(first) || u.LastLoginAt == nil || !u.LastLoginAt.Equal(clk.now()) {
+			t.Fatalf("login timestamps after returning: %v, %v, %v", u.FirstLoginAt, u.LastLoginAt, err)
+		}
+		if _, _, err := s.Invite(ctx, sess.User.ID, "friend@example.com", 5); err != nil {
+			t.Fatalf("inviting after a week: %v", err)
+		}
+	}
 }
 
 func TestInvitationLinks(t *testing.T) {
 	ctx := context.Background()
 	s, sender, q, clk := newService(t, ModeInvite)
-	owner, err := q.CreateUser(ctx, "owner@example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := createInviter(t, s, "owner@example.com")
 	invite := func(email string) (uuid.UUID, string) {
 		t.Helper()
 		inv, _, err := s.Invite(ctx, owner.ID, email, 0)
@@ -234,8 +313,8 @@ func TestInvitationLinks(t *testing.T) {
 func TestRevokeInvite(t *testing.T) {
 	ctx := context.Background()
 	s, sender, q, _ := newService(t, ModeInvite)
-	alice, _ := q.CreateUser(ctx, "alice@example.com")
-	carol, _ := q.CreateUser(ctx, "carol@example.com")
+	alice := createInviter(t, s, "alice@example.com")
+	carol := createInviter(t, s, "carol@example.com")
 	if _, err := q.CreateUser(ctx, "member@example.com"); err != nil {
 		t.Fatal(err)
 	}
